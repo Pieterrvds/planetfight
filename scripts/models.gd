@@ -1,6 +1,7 @@
 class_name Models
 extends RefCounted
-## All the little models, made in code. Replace with Blender models later if you like.
+## The buildings, trees and the crystal, made in code.
+## People are in people_models.gd, rockets in rocket_models.gd.
 
 
 static func house(p: Dictionary) -> ArrayMesh:
@@ -49,16 +50,6 @@ static func cannon_turret(p: Dictionary) -> ArrayMesh:
 	var aim := Transform3D(Basis(Vector3.RIGHT, deg_to_rad(-48)), Vector3(0, 0.26, 0))
 	k.prism(Vector3(0, 0.05, 0), 0.15, 0.13, 0.56, 8, p.metal, aim)
 	k.prism(Vector3(0, 0.55, 0), 0.19, 0.19, 0.12, 8, p.trim, aim)
-	return k.mesh()
-
-
-static func person(p: Dictionary, shirt: Color) -> ArrayMesh:
-	var k := LowPoly.new()
-	k.box(Vector3(-0.035, 0.04, 0), Vector3(0.045, 0.09, 0.05), p.door)
-	k.box(Vector3(0.035, 0.04, 0), Vector3(0.045, 0.09, 0.05), p.door)
-	k.prism(Vector3(0, 0.07, 0), 0.08, 0.055, 0.15, 7, shirt)
-	k.ball(Vector3(0, 0.29, 0), 0.085, p.skin)
-	k.prism(Vector3(0, 0.33, 0), 0.09, 0.05, 0.05, 7, p.trim)
 	return k.mesh()
 
 

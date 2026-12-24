@@ -3,8 +3,9 @@ extends CanvasLayer
 ## Everything drawn on top of the game: health, the clock, energy, cards and menus.
 
 signal card_pressed(card: int)
-signal start_pressed
 signal again_pressed
+signal title_pressed
+signal opponent_pressed(who: int)
 
 const FONT := preload("res://fonts/LilitaOne-Regular.ttf")
 const INK := Color("170d33")
@@ -19,6 +20,7 @@ var _game := Control.new()
 var _menu := Control.new()
 var _bars := {}
 var _healths := {}
+var _names := {}
 var _clock: Label
 var _energy: EnergyBar
 var _cards := {}
@@ -47,6 +49,7 @@ func _ready() -> void:
 	_root.add_child(_menu)
 	_build_top()
 	_build_bottom()
+	_build_switches()
 	_keep_clear_of_notch()
 	get_viewport().size_changed.connect(_keep_clear_of_notch)
 
@@ -147,25 +150,43 @@ func banner(text: String, color: Color) -> void:
 
 func show_title() -> void:
 	_game.hide()
-	_show_menu("PLANET\nFIGHT", GOLD, "Realities are colliding.\nOnly one planet survives.", "PLAY", start_pressed)
+	var box := _open_menu("PLANET\nFIGHT", GOLD, "Pick your opponent")
+	var line := _row(box, 14)
+	line.alignment = BoxContainer.ALIGNMENT_CENTER
+	for who in Opponents.ALL.size():
+		line.add_child(_build_opponent(who))
 
 
-func show_game() -> void:
+func show_game(foe: Dictionary) -> void:
 	_menu.hide()
 	_game.show()
+	_names.enemy.text = foe.name
 
 
-func show_end(result: int, own_hp: float, enemy_hp: float) -> void:
+func show_end(result: int, own_hp: float, enemy_hp: float, who: int) -> void:
 	_message_time = 0.0
 	await get_tree().create_timer(2.2).timeout
 	_game.hide()
-	var score := "%d against %d.\n" % [ceili(own_hp), ceili(enemy_hp)]
+	Sound.play("win" if result > 0 else "lose")
+	var foe: Dictionary = Opponents.ALL[who]
+	var score := "%d against %d." % [ceili(own_hp), ceili(enemy_hp)]
+	var next := result > 0 and who + 1 < Opponents.ALL.size()
+	var box: VBoxContainer
 	if result > 0:
-		_show_menu("YOU\nWIN!", GREEN, score + "Your reality lives on.", "PLAY AGAIN", again_pressed)
+		box = _open_menu("YOU\nWIN!", GREEN, "%s\n%s" % [score, foe.loses])
 	elif result == 0:
-		_show_menu("DRAW", GOLD, score + "Both realities survive. For now.", "PLAY AGAIN", again_pressed)
+		box = _open_menu("DRAW", GOLD, score + "\nBoth realities survive. For now.")
 	else:
-		_show_menu("PLANET\nLOST", RED, score + "Your reality fell apart.", "TRY AGAIN", again_pressed)
+		box = _open_menu("PLANET\nLOST", RED, "%s\n%s" % [score, foe.wins])
+	if next:
+		_big_button(box, "NEXT: " + Opponents.ALL[who + 1].name.to_upper(), 40, Color("f2a81d"), opponent_pressed.emit.bind(who + 1))
+	else:
+		_big_button(box, "PLAY AGAIN", 54, Color("f2a81d"), again_pressed.emit)
+	var line := _row(box, 14)
+	line.alignment = BoxContainer.ALIGNMENT_CENTER
+	if next:
+		_big_button(line, "PLAY AGAIN", 32, Color("5b3fb8"), again_pressed.emit)
+	_big_button(line, "OPPONENTS", 32, Color("5b3fb8"), title_pressed.emit)
 
 
 # --- Layout ---
@@ -275,29 +296,42 @@ func _build_card(kind: int) -> Button:
 
 ## Takes one picture of the real 3D model to use on its button.
 func _photo(kind: int) -> ViewportTexture:
-	var studio := SubViewport.new()
-	studio.size = Vector2i(256, 256)
-	studio.own_world_3d = true
-	studio.transparent_bg = true
-	studio.render_target_update_mode = SubViewport.UPDATE_ONCE
-	add_child(studio)
 	var model := MeshInstance3D.new()
 	model.mesh = Models.building(kind, Reality.EARTH)
-	studio.add_child(model)
 	if kind == Balance.Kind.CANNON:
 		var turret := MeshInstance3D.new()
 		turret.mesh = Models.cannon_turret(Reality.EARTH)
 		turret.rotation.y = deg_to_rad(-70)
 		model.add_child(turret)
 	model.rotation.y = deg_to_rad(28)
+	return _shoot(model, Vector3(0, 1.5, 2.6), Vector3(0, 0.3, 0))
+
+
+## The face of an opponent.
+func _portrait(who: int) -> ViewportTexture:
+	var model := MeshInstance3D.new()
+	model.mesh = PeopleModels.leader(who, Opponents.ALL[who].skin)
+	model.scale = Vector3.ONE * 5.0
+	model.rotation.y = PI - 0.3
+	return _shoot(model, Vector3(0, 1.1, 1.5 if who < 2 else 1.75), Vector3(0, 1.03 if who < 2 else 1.14, 0))
+
+
+func _shoot(model: Node3D, from: Vector3, towards: Vector3) -> ViewportTexture:
+	var studio := SubViewport.new()
+	studio.size = Vector2i(320, 320)
+	studio.own_world_3d = true
+	studio.transparent_bg = true
+	studio.render_target_update_mode = SubViewport.UPDATE_ONCE
+	add_child(studio)
+	studio.add_child(model)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-40, 35, 0)
 	studio.add_child(sun)
 	var cam := Camera3D.new()
 	cam.fov = 30
 	studio.add_child(cam)
-	cam.position = Vector3(0, 1.5, 2.6)
-	cam.basis = Basis.looking_at(Vector3(0, 0.3, 0) - cam.position)
+	cam.position = from
+	cam.basis = Basis.looking_at(towards - from)
 	var env := Environment.new()
 	env.background_mode = Environment.BG_CLEAR_COLOR
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -307,14 +341,76 @@ func _photo(kind: int) -> ViewportTexture:
 	return studio.get_texture()
 
 
-func _show_menu(title: String, color: Color, text: String, action: String, pressed: Signal) -> void:
+func _build_opponent(who: int) -> Button:
+	var foe: Dictionary = Opponents.ALL[who]
+	var button := Button.new()
+	button.custom_minimum_size = Vector2(218, 390)
+	button.focus_mode = Control.FOCUS_NONE
+	_style_button(button, foe.color.darkened(0.25), 30)
+	button.pressed.connect(func() -> void:
+		Sound.play("click")
+		opponent_pressed.emit(who))
+	var box := VBoxContainer.new()
+	box.set_anchors_preset(Control.PRESET_FULL_RECT)
+	box.offset_top = 10
+	box.offset_bottom = -26
+	box.add_theme_constant_override("separation", 2)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	button.add_child(box)
+	var picture := TextureRect.new()
+	picture.texture = _portrait(who)
+	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	picture.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(picture)
+	var title := _label(box, foe.name.replace(" ", "\n"), 38, CREAM)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_constant_override("line_spacing", -8)
+	_label(box, foe.role, 26, GOLD).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var stars := _row(box, 4)
+	stars.alignment = BoxContainer.ALIGNMENT_CENTER
+	for i in 3:
+		var star := Icon.new("star", 34)
+		star.modulate = Color.WHITE if i < foe.stars else Color(0.12, 0.08, 0.25, 0.6)
+		stars.add_child(star)
+	return button
+
+
+## Small buttons to turn the sound effects and the music on and off. Always there.
+func _build_switches() -> void:
+	var column := VBoxContainer.new()
+	column.position = Vector2(16, 150)
+	column.add_theme_constant_override("separation", 10)
+	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(column)
+	for which: String in ["music", "effects"]:
+		var button := Button.new()
+		button.custom_minimum_size = Vector2(66, 66)
+		button.focus_mode = Control.FOCUS_NONE
+		for s in ["normal", "hover", "pressed"]:
+			button.add_theme_stylebox_override(s, _style(PANEL, 22, 4, INK))
+		column.add_child(button)
+		var icon := Icon.new(which, 40)
+		icon.set_anchors_preset(Control.PRESET_FULL_RECT)
+		icon.crossed = not Sound.is_on(which)
+		button.add_child(icon)
+		button.pressed.connect(func() -> void:
+			Sound.toggle(which)
+			icon.crossed = not Sound.is_on(which)
+			Sound.play("click"))
+
+
+## Clears the menu and puts a title and a line of text in it. Buttons go in the box it returns.
+func _open_menu(title: String, color: Color, text: String) -> VBoxContainer:
 	for c in _menu.get_children():
 		c.queue_free()
 	_menu.show()
 	var box := VBoxContainer.new()
 	box.set_anchors_preset(Control.PRESET_FULL_RECT)
 	box.offset_top = 90
-	box.offset_bottom = -80
+	box.offset_bottom = -60
+	box.add_theme_constant_override("separation", 14)
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_menu.add_child(box)
 	var head := _label(box, title, 150, color)
@@ -327,21 +423,25 @@ func _show_menu(title: String, color: Color, text: String, action: String, press
 	box.add_child(gap)
 	var line := _label(box, text, 36, CREAM)
 	line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	line.add_theme_constant_override("outline_size", 14)
-	var space := Control.new()
-	space.custom_minimum_size.y = 26
-	box.add_child(space)
+	return box
+
+
+func _big_button(parent: Node, text: String, size: int, color: Color, pressed: Callable) -> void:
 	var button := Button.new()
-	button.text = action
-	button.custom_minimum_size = Vector2(400, 120)
+	button.text = text
+	button.custom_minimum_size = Vector2(size * 7.5, size * 2.25)
 	button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	button.focus_mode = Control.FOCUS_NONE
-	button.add_theme_font_size_override("font_size", 54)
-	_style_button(button, Color("f2a81d"), 40)
+	button.add_theme_font_size_override("font_size", size)
+	_style_button(button, color, 36, 34)
 	for s in ["font_color", "font_hover_color", "font_pressed_color"]:
 		button.add_theme_color_override(s, CREAM)
-	button.pressed.connect(pressed.emit)
-	box.add_child(button)
+	button.pressed.connect(func() -> void:
+		Sound.play("click")
+		pressed.call())
+	parent.add_child(button)
 
 
 ## Phones have notches and rounded corners. Stay out of them.
@@ -404,6 +504,7 @@ func _health_bar(parent: Node, title: String, color: Color, mirrored: bool) -> P
 	number.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	number.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if mirrored else HORIZONTAL_ALIGNMENT_RIGHT
 	_healths["enemy" if mirrored else "player"] = number
+	_names["enemy" if mirrored else "player"] = name_label
 	return bar
 
 
@@ -421,8 +522,8 @@ func _style(fill: Color, radius: int, border := 0, edge := INK, pad_x := 0, pad_
 
 
 ## Chunky toy-like button with a thick lower edge.
-func _style_button(button: Button, color: Color, radius: int) -> void:
-	var up := _style(color, radius, 5, color.lightened(0.3))
+func _style_button(button: Button, color: Color, radius: int, pad_x := 0) -> void:
+	var up := _style(color, radius, 5, color.lightened(0.3), pad_x)
 	up.border_width_bottom = 14
 	up.border_color = color.darkened(0.4)
 	var down := up.duplicate() as StyleBoxFlat

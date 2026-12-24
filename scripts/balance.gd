@@ -1,6 +1,7 @@
 class_name Balance
 extends RefCounted
 ## Every number that decides how the game plays. Tweak these to change the feel.
+## How the opponents play is in opponents.gd.
 
 enum Kind { HOUSE, SOLAR, CANNON }
 ## The shield card sits next to the buildings, but goes up at once and anywhere you like.
@@ -58,15 +59,6 @@ const SHIELD_SIZE := 0.42
 const SHIELD_TIME := 4.5
 ## A shield bursts after stopping this many shots, so a big volley still breaks through.
 const SHIELD_SHOTS := 2
-
-## The opponent. think = pause between two buildings, fire = how long it waits with loaded cannons,
-## react = how fast a shield goes up, shield and smart = chance to defend and to aim at a building,
-## rift = chance to go for the crystal.
-const BOT := {
-	"think": Vector2(2.0, 5.5), "fire": Vector2(1.0, 4.0), "react": Vector2(1.0, 2.6),
-	"shield": 0.3, "smart": 0.45, "rift": 0.5,
-}
-const BOT_INCOME := 1.0
 
 
 static func card(kind: int) -> Dictionary:

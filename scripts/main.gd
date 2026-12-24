@@ -9,6 +9,8 @@ const PICK_DISTANCE := 75.0
 const ZOOM_NEAR := 6.5
 const ZOOM_FAR := 15.0
 const ZOOM_START := 11.6
+## Closer than this, your people get their finest models.
+const ZOOM_FINE := 9.0
 ## Where your first house is on screen at the start: towards the top, seen from the side.
 const HOME_VIEW := Vector3(-0.18, 0.62, 0.76)
 ## Where the camera flies to while you aim, seen from the enemy planet.
@@ -26,10 +28,16 @@ const THREAT_VIEW := Vector3(0, 0.3, 0.95)
 const GOLD := Color("ffcf3f")
 const BAD := Color("ff8fa8")
 const GOOD := Color("b8f28a")
+## How long before landing you hear a rocket coming, in seconds.
+const WHISTLE := 1.6
+## Each card has its own sound.
+const CARD_SOUNDS := ["tap_house", "tap_solar", "tap_cannon", "tap_shield"]
 
 ## Set this before loading to always get the same planets (used by the tests).
 static var fixed_seed := -1
 static var skip_title := false
+## Who you fight, see opponents.gd.
+static var opponent := 0
 
 var state := State.TITLE
 var bot: Bot
@@ -60,6 +68,8 @@ var _aim_ring: MeshInstance3D
 var _threat_rings: Array[MeshInstance3D] = []
 var _threat_material := LowPoly.glow_material(Color(1.0, 0.2, 0.3, 0.9))
 var _turning_to: Shot
+var _whistled := 0
+var _chatter := 3.0
 
 @onready var player: Planet = $Player
 @onready var enemy: Planet = $Enemy
@@ -72,11 +82,14 @@ func _enter_tree() -> void:
 		seed(fixed_seed)
 	$Player.world_seed = randi() % 100000
 	$Enemy.world_seed = randi() % 100000
+	$Enemy.opponent = opponent
+	$Enemy.reality = foe().reality
 
 
 func _ready() -> void:
-	bot = Bot.new(enemy, player)
-	enemy.income = Balance.BOT_INCOME
+	Sound.begin(get_tree())
+	Sound.hurry(false)
+	bot = Bot.new(enemy, player, foe().skill)
 	player.struck.connect(_on_struck.bind(player))
 	enemy.struck.connect(_on_struck.bind(enemy))
 	player.died.connect(_finish.bind(-1))
@@ -85,8 +98,11 @@ func _ready() -> void:
 	player.building_lost.connect(_on_player_building_lost)
 	enemy.building_lost.connect(_on_enemy_building_lost)
 	hud.card_pressed.connect(choose_card)
-	hud.start_pressed.connect(start)
 	hud.again_pressed.connect(restart)
+	hud.title_pressed.connect(back_to_title)
+	hud.opponent_pressed.connect(choose_opponent)
+	for planet: Planet in [player, enemy]:
+		planet.shield_raised.connect(func() -> void: Sound.play("shield_up", 0.0 if planet == player else -9.0))
 	player.basis = Basis(Quaternion(player.buildings[0].dir, HOME_VIEW.normalized()))
 	_add_markers()
 	_update_camera(0.0)
@@ -106,6 +122,7 @@ func _process(delta: float) -> void:
 		player.rotate_y(delta * 0.12 if state == State.TITLE else 0.0)
 	_turn_with_inertia(delta)
 	_turn_to_threat(delta)
+	_make_chatter(delta)
 	_update_camera(delta)
 	_update_markers()
 	hud.refresh(self)
@@ -122,7 +139,7 @@ func step(delta: float) -> void:
 	var target := bot.tick(delta, incoming(enemy))
 	if target != Vector3.ZERO and _launch(enemy, player, target) > 0:
 		if target == Rift.TARGET:
-			hud.say("The enemy goes for the crystal!", BAD)
+			hud.say("%s goes for the crystal!" % foe().name, BAD)
 		elif shots.back().is_super:
 			hud.say("Super shot incoming! A shield stops half of it", BAD)
 		else:
@@ -147,8 +164,15 @@ func open_rift() -> void:
 	rift.position = enemy.position + RIFT_AT_ENEMY
 	bot.rift = rift
 	_shake = maxf(_shake, 0.6)
+	Sound.play("quake", 2.0)
+	Sound.buzz(120)
 	hud.banner("THE RIFT", Color("ffa6f5"))
 	hud.say("Break the crystal to win a super shot!", GOLD)
+
+
+## The opponent you chose, from opponents.gd.
+func foe() -> Dictionary:
+	return Opponents.ALL[opponent]
 
 
 func has_super(planet: Planet) -> bool:
@@ -168,11 +192,14 @@ func _tick_clock(delta: float) -> void:
 		else:
 			overtime = true
 			time_left = Balance.OVERTIME
+			Sound.play("siren", -4.0)
 			hud.banner("OVERTIME", GOLD)
 			hud.say("The next hit on the ground wins", GOLD)
 	elif not overtime and before > Balance.RIFT_AT and time_left <= Balance.RIFT_AT:
 		open_rift()
 	elif not overtime and before > Balance.RUSH_AT and time_left <= Balance.RUSH_AT:
+		Sound.play("siren", -4.0)
+		Sound.hurry(true)
 		hud.banner("LAST MINUTE", GOLD)
 		hud.say("Double speed!", GOLD)
 	elif not overtime and before > 30.0 and time_left <= 30.0:
@@ -183,13 +210,29 @@ func _tick_clock(delta: float) -> void:
 
 func start() -> void:
 	state = State.PLAYING
-	hud.show_game()
-	hud.say("Build a cannon and strike first!", GOLD)
+	hud.show_game(foe())
+	hud.banner(foe().name.to_upper().replace(" ", "\n"), foe().color)
+	hud.say(foe().hello)
+	Sound.play("mumble_4", 2.0, 0.85)
 
 
 func restart() -> void:
 	skip_title = true
 	get_tree().reload_current_scene()
+
+
+func back_to_title() -> void:
+	skip_title = false
+	get_tree().reload_current_scene()
+
+
+## Picked on the title screen, or by going on to the next one after a win.
+func choose_opponent(who: int) -> void:
+	if who == opponent and state == State.TITLE:
+		start()
+		return
+	opponent = who
+	restart()
 
 
 ## result: 1 = you win, -1 = you lose, 0 = a draw.
@@ -204,12 +247,15 @@ func _finish(result: int) -> void:
 	shots.clear()
 	if is_instance_valid(rift):
 		rift.close()
+	Sound.hurry(false)
 	if result != 0:
+		Sound.play("nuke_hit", 3.0)
+		Sound.buzz(400)
 		var loser := enemy if result > 0 else player
 		Effects.shatter(self, loser)
 		loser.hide()
 		_shake = 1.0
-	hud.show_end(result, player.hp, enemy.hp)
+	hud.show_end(result, player.hp, enemy.hp, opponent)
 
 
 # --- Player actions ---
@@ -222,8 +268,10 @@ func choose_card(card: int) -> void:
 		return
 	if card != Balance.SHIELD and player.free_slots().is_empty():
 		hud.say("Your planet is full", BAD)
+		Sound.play("error")
 		return
 	placing = card
+	Sound.play(CARD_SOUNDS[card])
 	if card == Balance.SHIELD:
 		_turning_to = _nearest_threat()
 
@@ -232,8 +280,12 @@ func choose_card(card: int) -> void:
 func place_at(slot: int) -> void:
 	if not player.start_building(placing, slot):
 		hud.say_wait(placing)
+		Sound.play("error")
 		return
 	hud.say("Your people are on their way")
+	Sound.play("place")
+	Sound.buzz(15)
+	_chatter = 0.35
 	placing = -1
 
 
@@ -245,7 +297,9 @@ func shield_at(dir: Vector3) -> void:
 			break
 	if not player.raise_shield(dir):
 		hud.say_wait(Balance.SHIELD)
+		Sound.play("error")
 		return
+	Sound.buzz(15)
 	placing = -1
 	_turning_to = null
 
@@ -272,6 +326,7 @@ func _can_fire() -> bool:
 		hud.say("Not enough energy yet", BAD)
 	else:
 		return true
+	Sound.play("error")
 	return false
 
 
@@ -294,7 +349,6 @@ func _launch(from: Planet, to: Planet, target: Vector3) -> int:
 			var stray := (target + Planet.random_dir() * randf() * Balance.SHOT_SPREAD).normalized()
 			shot.setup(from, c, to, target if i == 0 else stray, i * Balance.SHOT_GAP)
 		_track(shot)
-		Effects.muzzle(self, c.to_global(Vector3(0, 0.75, 0)), from.global_basis * c.dir)
 	return cannons.size()
 
 
@@ -305,11 +359,14 @@ func _launch_super(from: Planet, to: Planet, target: Vector3) -> void:
 	shot.setup_super(from, rift, to, target)
 	_track(shot)
 	Effects.sparks(self, rift.global_position, Vector3.BACK, from.palette.shot, 2.0)
+	Sound.play("rocket_heavy", 4.0, 0.8)
+	Sound.buzz(120)
 	rift.close()
 
 
 func _track(shot: Shot) -> void:
 	shot.volley = _volleys
+	shot.launched.connect(_on_shot_launched)
 	shot.landed.connect(_on_shot_landed)
 	shots.append(shot)
 
@@ -317,10 +374,24 @@ func _track(shot: Shot) -> void:
 func _move_shots(delta: float) -> void:
 	for s: Shot in shots.duplicate():
 		s.tick(delta)
+		# One whistle for a whole volley.
+		if s.target == player and s.volley > _whistled and s.seconds_left() < WHISTLE:
+			_whistled = s.volley
+			Sound.play("incoming", -3.0 if s.is_super else -7.0, 0.75 if s.is_super else 1.0)
+
+
+func _on_shot_launched(shot: Shot) -> void:
+	if shot.is_super:
+		return
+	Effects.launch(self, shot.position, (shot.position - shot.source.global_position).normalized(), 1.0)
+	Sound.play(RocketModels.SOUND[shot.source.palette.rocket], -2.0 if shot.source == player else -9.0)
+	if shot.source == player:
+		Sound.buzz(20)
 
 
 func _on_shot_landed(shot: Shot) -> void:
 	shots.erase(shot)
+	shot.let_go()
 	shot.queue_free()
 	if shot.target == null:
 		_hit_crystal(shot)
@@ -336,23 +407,37 @@ func _hit_crystal(shot: Shot) -> void:
 	var at := rift.global_position
 	var broken := rift.take_hit(shot.source)
 	Effects.sparks(self, at, Vector3.BACK, Color("a8fff4"), 2.4 if broken else 1.2)
+	Sound.play("shatter" if broken else "shield_hit", 1.0 if broken else -3.0, 1.0 if broken else 1.5)
 	if broken:
 		_shake = maxf(_shake, 0.6)
 		if shot.source == player:
 			hud.banner("SUPER SHOT!", GOLD)
 			hud.say("It is yours. Drag from the button to aim", GOOD)
+			Sound.play("upgrade_big")
+			Sound.buzz(80)
 		else:
-			hud.say("The enemy broke the crystal. Get a shield ready!", BAD)
+			hud.say("%s broke the crystal. Get a shield ready!" % foe().name, BAD)
 
 
 func _on_struck(at: Vector3, result: Planet.Hit, planet: Planet) -> void:
 	var up := (at - planet.global_position).normalized()
 	if result == Planet.Hit.BLOCKED:
 		Effects.blocked(self, at + up * 0.8, up)
+		Sound.play("shield_hit", 0.0 if planet == player else -8.0)
 		hud.say("Blocked!" if planet == player else "The enemy blocked it", GOOD if planet == player else BAD)
 		return
-	var size := 1.7 if result == Planet.Hit.SUPER else 1.0
-	Effects.explosion(self, at, up, size * (1.0 if planet == player else 1.8))
+	var size := 1.0 if planet == player else 1.7
+	if result == Planet.Hit.SUPER:
+		var color: Color = enemy.palette.shot if planet == player else player.palette.shot
+		Effects.big_explosion(self, at, up, size, color)
+		Sound.play("big_boom", 3.0)
+		Sound.buzz(250)
+	else:
+		Effects.explosion(self, at, up, size)
+		Sound.play("explosion", 0.0 if planet == player else -9.0)
+	if planet == player:
+		Sound.buzz(50)
+		Sound.play("aah_%d" % randi_range(1, 3), -5.0, randf_range(0.85, 1.25))
 	if result == Planet.Hit.SUPER:
 		hud.banner("DIRECT HIT!" if planet == enemy else "BIG HIT!", GOOD if planet == enemy else BAD)
 		_shake = 1.0
@@ -362,14 +447,29 @@ func _on_struck(at: Vector3, result: Planet.Hit, planet: Planet) -> void:
 
 func _on_player_building_done(kind: Balance.Kind) -> void:
 	hud.say("%s ready!" % Balance.BUILDINGS[kind].name, GOOD)
+	Sound.play("built", -2.0)
 
 
 func _on_player_building_lost(kind: Balance.Kind) -> void:
 	hud.say("Your %s is knocked out!" % Balance.BUILDINGS[kind].noun, BAD)
+	Sound.buzz(90)
 
 
 func _on_enemy_building_lost(kind: Balance.Kind) -> void:
 	hud.say("Enemy %s knocked out!" % Balance.BUILDINGS[kind].noun, GOOD)
+
+
+## Your people hammer while they build and mumble while they walk.
+func _make_chatter(delta: float) -> void:
+	_chatter -= delta
+	if _chatter > 0.0 or state != State.PLAYING:
+		return
+	_chatter = randf_range(0.7, 1.1)
+	if player.people.any(func(p: Person) -> bool: return p.at_work):
+		Sound.play("hammer", -9.0, randf_range(0.9, 1.15))
+	elif player.people.any(func(p: Person) -> bool: return p.site != null) or randf() < 0.12:
+		_chatter = 1.6
+		Sound.play("mumble_%d" % randi_range(1, 4), -6.0, randf_range(0.9, 1.3))
 
 
 # --- Aiming ---
@@ -385,6 +485,7 @@ func _input(event: InputEvent) -> void:
 				placing = -1
 				_fingers.clear()
 				hud.say("Drag to a spot on the enemy planet", GOLD)
+				Sound.play("click")
 		elif not event.pressed and event.index == _aim_finger:
 			get_viewport().set_input_as_handled()
 			var target := aim
@@ -477,6 +578,7 @@ func _finger_gap() -> float:
 
 func _set_zoom(value: float) -> void:
 	_zoom = clampf(value, ZOOM_NEAR, ZOOM_FAR)
+	player.people_fine = _zoom < ZOOM_FINE
 
 
 func _turn(amount: Vector2) -> void:

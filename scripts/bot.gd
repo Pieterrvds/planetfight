@@ -1,10 +1,9 @@
 class_name Bot
 extends RefCounted
 ## The computer opponent. Plays by the same rules as you: same energy, same cards.
+## Its character comes from opponents.gd.
 ## The tests also use it as a stand-in for a human player.
 
-## The bot keeps its buildings roughly in this proportion.
-const MIX := {Balance.Kind.CANNON: 1.6, Balance.Kind.SOLAR: 1.0, Balance.Kind.HOUSE: 0.7}
 ## No more cannons than this share of the energy income can keep firing.
 const MOST_ON_SHOTS := 0.8
 
@@ -12,8 +11,8 @@ var planet: Planet
 var foe: Planet
 ## Set once the rift has opened.
 var rift: Rift
+## See opponents.gd for what is in here.
 var skill: Dictionary
-var mix := MIX
 ## Only aims at what is visible from this side. Zero means it can aim anywhere.
 var view := Vector3.ZERO
 
@@ -25,7 +24,7 @@ var _threat: Shot
 var _super_wait := -1.0
 
 
-func _init(own_planet: Planet, other_planet: Planet, how_good := Balance.BOT) -> void:
+func _init(own_planet: Planet, other_planet: Planet, how_good: Dictionary) -> void:
 	planet = own_planet
 	foe = other_planet
 	skill = how_good
@@ -48,7 +47,9 @@ func tick(delta: float, incoming: Array[Shot]) -> Vector3:
 		_super_wait -= delta
 		return _choose_target() if _super_wait < 0.0 else Vector3.ZERO
 	var loaded := planet.loaded_cannons().size()
-	if loaded == 0 or planet.energy < loaded * Balance.SHOT_ENERGY:
+	# Some save up for a big volley, but never for more cannons than they still have.
+	var enough := mini(skill.volley, planet.count(Balance.Kind.CANNON))
+	if loaded == 0 or loaded < enough or planet.energy < loaded * Balance.SHOT_ENERGY:
 		_fire_wait = _pause("fire")
 		return Vector3.ZERO
 	_fire_wait -= delta
@@ -100,10 +101,10 @@ func _next_kind() -> int:
 	var lowest := INF
 	var cannons := planet.count(Balance.Kind.CANNON, false) + 1
 	var feeds_cannons := planet.energy_rate() * MOST_ON_SHOTS >= cannons * Balance.SHOT_ENERGY / Balance.RELOAD_TIME
-	for kind: int in mix:
+	for kind: int in skill.mix:
 		if kind == Balance.Kind.CANNON and not feeds_cannons:
 			continue
-		var share: float = planet.count(kind, false) / mix[kind]
+		var share: float = planet.count(kind, false) / skill.mix[kind]
 		if share < lowest:
 			lowest = share
 			best = kind

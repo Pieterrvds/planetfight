@@ -1,30 +1,39 @@
 class_name Person
 extends MeshInstance3D
 ## Someone who lives on a planet. Wanders around, or walks to a site and builds.
+## The shader moves the arms, legs and head.
 
-const SIZE := 1.3
+const SIZE := 2.2
 
 var dir: Vector3
 var site: Building
 var at_work := false
 
+static var _next_change := 0
+
 var _planet: Planet
+## Gives the model, fine or simple.
+var _looks: Callable
+var _fine := false
+var _size := SIZE
+## Where in the step, and how much this person walks, works and panics right now.
+var _act := Vector4(randf() * TAU, 0, 0, 0)
 var _target: Vector3
 var _pause := 0.0
 var _panic := 0.0
 var _heading := Vector3.ZERO
-var _clock := randf() * 10.0
 var _ground := 0.0
 var _ground_goal := 0.0
 var _ground_timer := 0.0
 
 
-func setup(planet: Planet, start: Vector3, look: ArrayMesh) -> void:
+func setup(planet: Planet, start: Vector3, looks: Callable, size := 1.0) -> void:
 	_planet = planet
 	dir = start
 	_target = start
-	mesh = look
-	scale = Vector3.ONE * SIZE
+	_looks = looks
+	mesh = looks.call(false)
+	_size = SIZE * size
 	_ground = planet.terrain.surface_radius(dir)
 	_ground_goal = _ground
 	_place(Vector3.ZERO)
@@ -36,7 +45,6 @@ func panic() -> void:
 
 
 func tick(delta: float) -> void:
-	_clock += delta
 	_panic = maxf(0.0, _panic - delta)
 	var goal := _target
 	if site != null:
@@ -63,12 +71,26 @@ func tick(delta: float) -> void:
 		_ground_goal = _planet.terrain.surface_radius(dir)
 	_ground = lerpf(_ground, _ground_goal, minf(1.0, delta * 10.0))
 	_place(heading)
-	var hop := 0.0
+	_move(delta, moving)
+	if _fine != _planet.people_fine and Engine.get_process_frames() >= _next_change:
+		# Making a model takes a moment, so only one person at a time gets a new one.
+		_next_change = Engine.get_process_frames() + 2
+		_fine = not _fine
+		mesh = _looks.call(_fine)
+
+
+## Steps follow the speed, so feet do not slide over the ground.
+func _move(delta: float, moving: bool) -> void:
+	var pace := 0.0
 	if moving:
-		hop = absf(sin(_clock * (16.0 if _panic > 0.0 else 9.0))) * 0.05
+		pace = 18.0 if _panic > 0.0 or site != null else 9.0
 	elif at_work:
-		hop = absf(sin(_clock * 12.0)) * 0.09
-	position = dir * (_ground + hop)
+		pace = 9.0
+	_act.x = fmod(_act.x + pace * delta, TAU * 100.0)
+	_act.y = move_toward(_act.y, 1.0 if moving else 0.0, delta * 5.0)
+	_act.z = move_toward(_act.z, 1.0 if at_work else 0.0, delta * 4.0)
+	_act.w = move_toward(_act.w, 1.0 if _panic > 0.0 else 0.0, delta * 7.0)
+	set_instance_shader_parameter("act", _act)
 
 
 func _place(heading: Vector3) -> void:
@@ -79,6 +101,6 @@ func _place(heading: Vector3) -> void:
 	heading = _heading - dir * _heading.dot(dir)
 	if heading.length_squared() > 0.1:
 		heading = heading.normalized()
-		basis = Basis(dir.cross(-heading), dir, -heading).orthonormalized().scaled(Vector3.ONE * SIZE)
+		basis = Basis(dir.cross(-heading), dir, -heading).orthonormalized().scaled(Vector3.ONE * _size)
 	else:
-		basis = Planet.upright(dir).scaled(Vector3.ONE * SIZE)
+		basis = Planet.upright(dir).scaled(Vector3.ONE * _size)

@@ -1,27 +1,34 @@
 class_name Planet
 extends Node3D
 ## A whole planet: ground, people, buildings, shields and energy. Used by player and bot alike.
+## Knows nothing about sound: the game listens to its signals.
 
 enum Hit { GROUND, BUILDING, BLOCKED, SUPER }
 
 signal struck(world_position: Vector3, result: Hit)
 signal building_lost(kind: Balance.Kind)
 signal building_done(kind: Balance.Kind)
+signal shield_raised
 signal died
 
 @export var world_seed := 7
-@export_enum("Earth", "Ember") var reality := 0
+@export_enum("Earth", "Tide", "Ember", "Dusk") var reality := 0
+## Who runs this planet, see opponents.gd. That one walks around too, and is larger than the rest. -1 for nobody.
+var opponent := -1
 
 var palette: Dictionary
 var terrain: PlanetTerrain
 var hp := Balance.PLANET_HP
 var energy := Balance.START_ENERGY
-var income := 1.0
 var buildings: Array[Building] = []
 var people: Array[Person] = []
 var shields: Array[Shield] = []
 
-var _looks: Array[ArrayMesh] = []
+## Zoomed in close enough to use the finest models for the people.
+var people_fine := false
+
+var _leader: Person
+var _born := 0
 var _slot_used: Array[Building] = []
 var _trees: Array[Node3D] = []
 var _spawn_timer := 0.0
@@ -32,13 +39,11 @@ func _ready() -> void:
 
 
 func setup(new_seed: int) -> void:
-	palette = [Reality.EARTH, Reality.EMBER][reality]
+	palette = Reality.ALL[reality]
 	terrain = PlanetTerrain.new()
 	add_child(terrain)
 	terrain.generate(new_seed, palette)
 	_slot_used.resize(terrain.slots.size())
-	for shirt: Color in palette.shirts:
-		_looks.append(Models.person(palette, shirt))
 	_add_air()
 	_plant_trees()
 	# Everyone starts with one finished house.
@@ -47,6 +52,11 @@ func setup(new_seed: int) -> void:
 	house.work(1000.0)
 	while people.size() < people_capacity():
 		_add_person(beside(house.dir, random_dir()))
+	if opponent >= 0:
+		_leader = Person.new()
+		add_child(_leader)
+		_leader.setup(self, beside(house.dir, random_dir()),
+			func(_fine: bool) -> ArrayMesh: return PeopleModels.leader(opponent, Opponents.ALL[opponent].skin), 1.55)
 
 
 ## speed = 2 makes everything except shields go twice as fast.
@@ -61,6 +71,8 @@ func tick(delta: float, speed := 1.0) -> void:
 	delta *= speed
 	for p in people:
 		p.tick(delta)
+	if _leader:
+		_leader.tick(delta)
 	energy = minf(Balance.MAX_ENERGY, energy + energy_rate() * delta)
 	for b in buildings:
 		b.tick(delta)
@@ -84,7 +96,7 @@ func people_capacity() -> int:
 
 
 func energy_rate() -> float:
-	return (Balance.BASE_ENERGY_RATE + count(Balance.Kind.SOLAR) * Balance.SOLAR_ENERGY_RATE) * income
+	return Balance.BASE_ENERGY_RATE + count(Balance.Kind.SOLAR) * Balance.SOLAR_ENERGY_RATE
 
 
 # --- Building ---
@@ -190,6 +202,7 @@ func raise_shield(dir: Vector3) -> bool:
 	add_child(s)
 	s.setup(dir, palette.air)
 	shields.append(s)
+	shield_raised.emit()
 	return true
 
 
@@ -258,6 +271,8 @@ func _wreck(dir: Vector3, size: float, victims: Array) -> void:
 	for p in people:
 		if p.dir.angle_to(dir) < 0.9:
 			p.panic()
+	if _leader:
+		_leader.panic()
 	if hp <= 0.0:
 		died.emit()
 
@@ -282,7 +297,9 @@ func _grow(delta: float) -> void:
 func _add_person(dir: Vector3) -> void:
 	var p := Person.new()
 	add_child(p)
-	p.setup(self, dir, _looks.pick_random())
+	# Every next one looks different.
+	p.setup(self, dir, PeopleModels.person.bind(_born % PeopleModels.LOOKS, palette))
+	_born += 1
 	people.append(p)
 
 
