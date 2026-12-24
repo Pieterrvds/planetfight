@@ -3,37 +3,59 @@ extends RefCounted
 ## Every number that decides how the game plays. Tweak these to change the feel.
 
 enum Kind { HOUSE, SOLAR, CANNON }
+## The shield card sits next to the buildings, but goes up at once and anywhere you like.
+const SHIELD := 3
 
-## cost = ore needed, time = seconds of work for a single builder.
+## cost = energy needed, time = seconds of work for a single builder.
 const BUILDINGS := {
-	Kind.HOUSE: {"name": "House", "cost": 40, "time": 6.0, "info": "+3 people, who dig up ore"},
-	Kind.SOLAR: {"name": "Solar", "cost": 30, "time": 5.0, "info": "+1 energy every second"},
-	Kind.CANNON: {"name": "Cannon", "cost": 60, "time": 9.0, "info": "shoots at the enemy planet"},
+	Kind.HOUSE: {"name": "House", "noun": "house", "cost": 2, "time": 7.0, "info": "2 more builders"},
+	Kind.SOLAR: {"name": "Solar", "noun": "solar panel", "cost": 4, "time": 8.0, "info": "energy fills up faster"},
+	Kind.CANNON: {"name": "Cannon", "noun": "cannon", "cost": 5, "time": 12.0, "info": "one more shot each time you fire"},
 }
+const SHIELD_CARD := {"name": "Shield", "cost": 2, "info": "stops the next 2 shots that land on it"}
 
 const PLANET_RADIUS := 3.0
 const PLANET_HP := 100.0
-const BUILDING_HP := 2
 
-const START_ORE := 100.0
-const START_ENERGY := 20.0
-const BASE_ENERGY_RATE := 0.4
-const SOLAR_ENERGY_RATE := 1.0
-const ORE_PER_PERSON := 0.35
+## The clock. If both planets are equally healthy at the end, the next hit decides.
+const MATCH_TIME := 180.0
+const OVERTIME := 60.0
 
-const BASE_PEOPLE := 3
-const PEOPLE_PER_HOUSE := 3
-const BUILDERS_PER_SITE := 2
+const MAX_ENERGY := 10.0
+const START_ENERGY := 6.0
+const BASE_ENERGY_RATE := 0.5
+const SOLAR_ENERGY_RATE := 0.07
+
+const BASE_PEOPLE := 2
+const PEOPLE_PER_HOUSE := 2
+const BUILDERS_PER_SITE := 3
 const WALK_SPEED := 0.55
+## Seconds of work to get a knocked out building going again.
+const REPAIR_TIME := 24.0
 
-const SHOT_ENERGY := 8.0
+const SHOT_ENERGY := 1.0
 const SHOT_DAMAGE := 2.5
 const SHOT_FLIGHT_TIME := 3.2
+## Time between two shots of the same volley, and how far they stray from where you aimed.
+const SHOT_GAP := 0.14
+const SHOT_SPREAD := 0.1
 const RELOAD_TIME := 8.0
-## Chance that a shot is aimed at a building instead of open ground.
-const AIM_AT_BUILDING := 0.35
+## How close a shot must land to knock out a building, in radians.
+const HIT_SIZE := 0.24
 
-## The bot. Lower income and longer pauses make it easier to beat.
-const BOT_INCOME := 0.8
-const BOT_BUILD_PAUSE := Vector2(3.0, 7.0)
-const BOT_FIRE_PAUSE := Vector2(1.0, 5.0)
+const SHIELD_SIZE := 0.42
+const SHIELD_TIME := 4.5
+## A shield bursts after stopping this many shots, so a big volley still breaks through.
+const SHIELD_SHOTS := 2
+
+## The opponent. think = pause between two buildings, fire = how long it waits with loaded cannons,
+## react = how fast a shield goes up, shield and smart = chance to defend and to aim at a building.
+const BOT := {
+	"think": Vector2(2.0, 5.5), "fire": Vector2(1.0, 4.0), "react": Vector2(1.0, 2.6),
+	"shield": 0.35, "smart": 0.45,
+}
+const BOT_INCOME := 1.0
+
+
+static func card(kind: int) -> Dictionary:
+	return SHIELD_CARD if kind == SHIELD else BUILDINGS[kind]

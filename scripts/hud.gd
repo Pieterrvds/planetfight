@@ -1,9 +1,8 @@
 class_name Hud
 extends CanvasLayer
-## Everything drawn on top of the game: health, stockpiles, buttons and menus.
+## Everything drawn on top of the game: health, the clock, energy, cards and menus.
 
-signal build_pressed(kind: int)
-signal fire_pressed
+signal card_pressed(card: int)
 signal start_pressed
 signal again_pressed
 
@@ -19,12 +18,16 @@ var _root := Control.new()
 var _game := Control.new()
 var _menu := Control.new()
 var _bars := {}
-var _numbers := {}
+var _healths := {}
+var _clock: Label
+var _energy: EnergyBar
 var _cards := {}
 var _fire: Button
 var _fire_count: Label
 var _message: Label
 var _message_time := 0.0
+var _explained := -1
+var _alarm := _style(Color("8a2b52"), 26, 7, RED)
 
 
 func _ready() -> void:
@@ -51,27 +54,59 @@ func _process(delta: float) -> void:
 
 # --- Called by the game ---
 
-func refresh(player: Planet, enemy: Planet, placing: int) -> void:
+func refresh(game: Node3D) -> void:
+	var player: Planet = game.player
+	var enemy: Planet = game.enemy
+	var placing: int = game.placing
+	var threatened: bool = game.incoming(player).any(func(s: Shot) -> bool:
+		return not player.is_shielded(s.target_dir))
 	_bars.player.value = lerpf(_bars.player.value, player.hp, 0.15)
 	_bars.enemy.value = lerpf(_bars.enemy.value, enemy.hp, 0.15)
-	_numbers.ore.text = "%d  +%.1f" % [player.ore, player.ore_rate()]
-	_numbers.energy.text = "%d  +%.1f" % [player.energy, player.energy_rate()]
-	_numbers.people.text = "%d" % player.people.size()
+	_healths.player.text = "%d" % ceili(player.hp)
+	_healths.enemy.text = "%d" % ceili(enemy.hp)
+	var seconds := ceili(game.time_left)
+	_clock.text = "%d:%02d" % [seconds / 60, seconds % 60]
+	var hurry: bool = game.overtime or seconds <= 30
+	_clock.add_theme_color_override("font_color", GOLD if hurry else CREAM)
+	_energy.show_amount(player.energy, Balance.card(placing).cost if placing >= 0 else 0)
 	for kind: int in _cards:
 		var card: Dictionary = _cards[kind]
 		var ok := player.can_afford(kind)
 		card.cost.modulate = Color.WHITE if ok else RED
 		card.button.modulate = Color.WHITE if ok or placing == kind else Color(0.62, 0.6, 0.72)
-		card.button.add_theme_stylebox_override("normal", card.on if placing == kind else card.off)
-		card.button.add_theme_stylebox_override("hover", card.on if placing == kind else card.off)
+		var look: StyleBox = card.on if placing == kind else card.off
+		if kind == Balance.SHIELD and threatened and placing != kind and fmod(game.time_left, 0.4) < 0.25:
+			look = _alarm
+		card.button.add_theme_stylebox_override("normal", look)
+		card.button.add_theme_stylebox_override("hover", look)
 	var total := player.count(Balance.Kind.CANNON)
 	var loaded := player.loaded_cannons().size()
 	var ready := loaded > 0 and player.energy >= Balance.SHOT_ENERGY
 	_fire.modulate = Color.WHITE if ready else Color(0.55, 0.52, 0.65)
-	_fire_count.text = "%d of %d ready" % [loaded, total] if total > 0 else "no cannon"
-	if placing >= 0:
-		var info: Dictionary = Balance.BUILDINGS[placing]
-		say("%s: %s\nTap a yellow ring to build it" % [info.name, info.info], GOLD)
+	_fire_count.text = "drag to aim" if ready else ("%d of %d ready" % [loaded, total] if total > 0 else "no cannon")
+	if game.aim != Vector3.ZERO:
+		var victim := enemy.building_at(game.aim)
+		if enemy.is_shielded(game.aim):
+			say("Shielded! Pick another spot", RED)
+		elif victim != null:
+			say("Let go to knock out the %s" % Balance.BUILDINGS[victim.kind].noun, GOLD)
+		else:
+			say("Let go to damage the planet", GOLD)
+	elif placing >= 0 and placing != _explained:
+		var info := Balance.card(placing)
+		var how := "Tap your planet to raise it" if placing == Balance.SHIELD else "Tap a yellow ring to build it"
+		say("%s: %s\n%s" % [info.name, info.info, how], GOLD)
+	_explained = placing
+
+
+## Not enough energy yet for the chosen card.
+func say_wait(card: int) -> void:
+	var info := Balance.card(card)
+	say("%s needs %d energy. Wait a moment" % [info.name, info.cost], RED)
+
+
+func on_fire_button(at: Vector2) -> bool:
+	return _game.visible and _fire.get_global_rect().has_point(at)
 
 
 func say(text: String, color := CREAM) -> void:
@@ -82,7 +117,7 @@ func say(text: String, color := CREAM) -> void:
 
 func show_title() -> void:
 	_game.hide()
-	_show_menu("PLANET\nWAR", GOLD, "Realities are colliding.\nOnly one planet survives.", "PLAY", start_pressed)
+	_show_menu("PLANET\nFIGHT", GOLD, "Realities are colliding.\nOnly one planet survives.", "PLAY", start_pressed)
 
 
 func show_game() -> void:
@@ -90,14 +125,17 @@ func show_game() -> void:
 	_game.show()
 
 
-func show_end(won: bool) -> void:
+func show_end(result: int, own_hp: float, enemy_hp: float) -> void:
 	_message_time = 0.0
 	await get_tree().create_timer(2.2).timeout
 	_game.hide()
-	if won:
-		_show_menu("YOU\nWIN!", GREEN, "The other reality is gone.\nYours lives on.", "PLAY AGAIN", again_pressed)
+	var score := "%d against %d.\n" % [ceili(own_hp), ceili(enemy_hp)]
+	if result > 0:
+		_show_menu("YOU\nWIN!", GREEN, score + "Your reality lives on.", "PLAY AGAIN", again_pressed)
+	elif result == 0:
+		_show_menu("DRAW", GOLD, score + "Both realities survive. For now.", "PLAY AGAIN", again_pressed)
 	else:
-		_show_menu("PLANET\nLOST", RED, "Your reality fell apart.\nThere are plenty more.", "TRY AGAIN", again_pressed)
+		_show_menu("PLANET\nLOST", RED, score + "Your reality fell apart.", "TRY AGAIN", again_pressed)
 
 
 # --- Layout ---
@@ -114,19 +152,10 @@ func _build_top() -> void:
 
 	var health := _row(box, 14)
 	_bars.player = _health_bar(health, "YOU", GREEN, false)
+	_clock = _label(health, "3:00", 44, CREAM)
+	_clock.custom_minimum_size.x = 104
+	_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_bars.enemy = _health_bar(health, "ENEMY", RED, true)
-
-	var stock := _row(box, 10)
-	for kind: String in ["ore", "energy", "people"]:
-		var pill := PanelContainer.new()
-		pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		pill.size_flags_stretch_ratio = 0.6 if kind == "people" else 1.0
-		pill.add_theme_stylebox_override("panel", _style(PANEL, 24, 0, INK, 14, 6))
-		stock.add_child(pill)
-		var line := _row(pill, 8)
-		line.add_child(Icon.new(kind))
-		_numbers[kind] = _label(line, "0", 27, CREAM)
 
 	_message = _label(box, "", 30, CREAM)
 	_message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -134,22 +163,29 @@ func _build_top() -> void:
 
 
 func _build_bottom() -> void:
-	var line := _row(_game, 12)
+	var line := _row(_game, 10)
 	line.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	line.offset_left = 20
 	line.offset_right = -20
 	line.offset_top = -212
 	line.offset_bottom = -22
 	line.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	for kind: int in Balance.BUILDINGS:
-		line.add_child(_build_card(kind))
+	for card: int in [Balance.Kind.HOUSE, Balance.Kind.SOLAR, Balance.Kind.CANNON, Balance.SHIELD]:
+		line.add_child(_build_card(card))
+
+	_energy = EnergyBar.new()
+	_energy.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	_energy.offset_left = 20
+	_energy.offset_right = -20
+	_energy.offset_top = -270
+	_energy.offset_bottom = -224
+	_game.add_child(_energy)
 
 	_fire = Button.new()
-	_fire.custom_minimum_size = Vector2(190, 190)
+	_fire.custom_minimum_size = Vector2(184, 190)
 	_fire.size_flags_horizontal = Control.SIZE_SHRINK_END
 	_fire.focus_mode = Control.FOCUS_NONE
 	_style_button(_fire, RED, 95)
-	_fire.pressed.connect(fire_pressed.emit)
 	line.add_child(_fire)
 	var words := VBoxContainer.new()
 	words.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -157,13 +193,13 @@ func _build_bottom() -> void:
 	words.add_theme_constant_override("separation", -2)
 	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_fire.add_child(words)
-	_label(words, "FIRE", 54, CREAM).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_label(words, "FIRE", 52, CREAM).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_fire_count = _label(words, "", 22, CREAM)
 	_fire_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 
 func _build_card(kind: int) -> Button:
-	var info: Dictionary = Balance.BUILDINGS[kind]
+	var info := Balance.card(kind)
 	var button := Button.new()
 	button.custom_minimum_size = Vector2(0, 190)
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -172,7 +208,7 @@ func _build_card(kind: int) -> Button:
 	var on := _style(Color("5b3fb8"), 26, 7, GOLD)
 	for s in ["normal", "hover", "pressed"]:
 		button.add_theme_stylebox_override(s, on if s == "pressed" else off)
-	button.pressed.connect(func() -> void: build_pressed.emit(kind))
+	button.pressed.connect(func() -> void: card_pressed.emit(kind))
 
 	var box := VBoxContainer.new()
 	box.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -191,7 +227,7 @@ func _build_card(kind: int) -> Button:
 	_label(box, info.name, 25, CREAM).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var price := _row(box, 6)
 	price.alignment = BoxContainer.ALIGNMENT_CENTER
-	price.add_child(Icon.new("ore", 26))
+	price.add_child(Icon.new("energy", 26))
 	var cost := _label(price, str(info.cost), 26, CREAM)
 	_cards[kind] = {"button": button, "cost": cost, "on": on, "off": off}
 	return button
@@ -321,6 +357,13 @@ func _health_bar(parent: Node, title: String, color: Color, mirrored: bool) -> P
 	name_label.offset_right = -18
 	name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT if mirrored else HORIZONTAL_ALIGNMENT_LEFT
+	var number := _label(bar, "", 30, CREAM)
+	number.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	number.offset_left = 18
+	number.offset_right = -18
+	number.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	number.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if mirrored else HORIZONTAL_ALIGNMENT_RIGHT
+	_healths["enemy" if mirrored else "player"] = number
 	return bar
 
 

@@ -10,7 +10,7 @@ func _initialize() -> void:
 	var first := current_scene
 	first.start()
 	first.enemy.hp = 1.0
-	first.enemy.take_hit(Vector3.UP)
+	first.enemy.take_hit(-first.enemy.buildings[0].dir)
 	var ended: bool = first.state == 2
 	first.restart()
 	await process_frame

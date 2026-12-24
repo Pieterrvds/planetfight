@@ -6,6 +6,8 @@ signal landed(shot: Shot)
 
 var target: Planet
 var target_dir: Vector3
+## Shots that were fired together share a number.
+var volley := 0
 
 var _source: Planet
 var _start: Vector3
@@ -13,10 +15,13 @@ var _start_up: Vector3
 var _time := 0.0
 
 
-func setup(from: Planet, cannon: Building, to: Planet, color: Color) -> void:
+func setup(from: Planet, cannon: Building, to: Planet, aim: Vector3, delay: float) -> void:
+	var color: Color = from.palette.shot
 	_source = from
 	target = to
-	target_dir = to.pick_target()
+	target_dir = aim
+	_time = -delay / Balance.SHOT_FLIGHT_TIME
+	visible = _time >= 0.0
 	_start_up = (from.global_basis * cannon.dir).normalized()
 	_start = cannon.to_global(Vector3(0, 0.7, 0))
 	var ball := MeshInstance3D.new()
@@ -37,6 +42,9 @@ func setup(from: Planet, cannon: Building, to: Planet, color: Color) -> void:
 
 func tick(delta: float) -> void:
 	_time += delta / Balance.SHOT_FLIGHT_TIME
+	if _time < 0.0:
+		return
+	visible = true
 	if _time >= 1.0:
 		landed.emit(self)
 		return
@@ -49,6 +57,11 @@ func tick(delta: float) -> void:
 	p = _keep_outside(p, _source.global_position, 0.7 * smoothstep(0.0, 0.12, _time))
 	p = _keep_outside(p, target.global_position, 0.7 * (1.0 - smoothstep(0.85, 1.0, _time)))
 	position = p
+
+
+## From 0 (just fired) to 1 (landing).
+func progress() -> float:
+	return clampf(_time, 0.0, 1.0)
 
 
 func _keep_outside(p: Vector3, center: Vector3, margin: float) -> Vector3:

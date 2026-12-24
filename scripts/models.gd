@@ -70,8 +70,17 @@ static func tree(p: Dictionary) -> ArrayMesh:
 	return k.mesh()
 
 
-static func building(kind: Balance.Kind, p: Dictionary) -> ArrayMesh:
+## Only for the picture on the shield card.
+static func shield(p: Dictionary) -> ArrayMesh:
+	var k := LowPoly.new()
+	k.prism(Vector3(0, -0.12, 0), 0.6, 0.56, 0.15, 12, p.metal)
+	k.ball(Vector3(0, 0.03, 0), 0.5, p.air.lightened(0.15), 1.15)
+	return k.mesh()
+
+
+static func building(kind: int, p: Dictionary) -> ArrayMesh:
 	match kind:
 		Balance.Kind.HOUSE: return house(p)
 		Balance.Kind.SOLAR: return solar(p)
+		Balance.SHIELD: return shield(p)
 		_: return cannon_base(p)

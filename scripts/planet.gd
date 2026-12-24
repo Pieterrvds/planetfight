@@ -1,8 +1,10 @@
 class_name Planet
 extends Node3D
-## A whole planet: ground, people, buildings and stockpiles. Used by player and bot alike.
+## A whole planet: ground, people, buildings, shields and energy. Used by player and bot alike.
 
-signal struck(world_position: Vector3)
+enum Hit { GROUND, BUILDING, BLOCKED }
+
+signal struck(world_position: Vector3, result: Hit)
 signal building_lost(kind: Balance.Kind)
 signal building_done(kind: Balance.Kind)
 signal died
@@ -13,11 +15,11 @@ signal died
 var palette: Dictionary
 var terrain: PlanetTerrain
 var hp := Balance.PLANET_HP
-var ore := Balance.START_ORE
 var energy := Balance.START_ENERGY
 var income := 1.0
 var buildings: Array[Building] = []
 var people: Array[Person] = []
+var shields: Array[Shield] = []
 
 var _looks: Array[ArrayMesh] = []
 var _slot_used: Array[Building] = []
@@ -50,13 +52,14 @@ func setup(new_seed: int) -> void:
 func tick(delta: float) -> void:
 	if hp <= 0.0:
 		return
-	var idle := 0
 	for p in people:
 		p.tick(delta)
-		if p.site == null:
-			idle += 1
-	ore += ore_rate(idle) * delta
-	energy += energy_rate() * delta
+	energy = minf(Balance.MAX_ENERGY, energy + energy_rate() * delta)
+	for s: Shield in shields.duplicate():
+		s.tick(delta)
+		if s.time_left <= 0.0:
+			shields.erase(s)
+			s.queue_free()
 	for b in buildings:
 		b.tick(delta)
 		if not b.is_built():
@@ -78,20 +81,15 @@ func people_capacity() -> int:
 	return Balance.BASE_PEOPLE + Balance.PEOPLE_PER_HOUSE * count(Balance.Kind.HOUSE)
 
 
-func ore_rate(diggers := -1) -> float:
-	if diggers < 0:
-		diggers = people.filter(func(p: Person) -> bool: return p.site == null).size()
-	return diggers * Balance.ORE_PER_PERSON * income
-
-
 func energy_rate() -> float:
 	return (Balance.BASE_ENERGY_RATE + count(Balance.Kind.SOLAR) * Balance.SOLAR_ENERGY_RATE) * income
 
 
 # --- Building ---
 
-func can_afford(kind: Balance.Kind) -> bool:
-	return ore >= Balance.BUILDINGS[kind].cost
+## Works for every card: the three buildings and the shield.
+func can_afford(card: int) -> bool:
+	return energy >= Balance.card(card).cost
 
 
 func free_slots() -> Array[int]:
@@ -105,7 +103,7 @@ func free_slots() -> Array[int]:
 func start_building(kind: Balance.Kind, slot: int) -> bool:
 	if hp <= 0.0 or not can_afford(kind) or _slot_used[slot] != null:
 		return false
-	ore -= Balance.BUILDINGS[kind].cost
+	energy -= Balance.BUILDINGS[kind].cost
 	_add_building(kind, slot)
 	return true
 
@@ -182,43 +180,62 @@ func aim_cannons(world_target: Vector3) -> void:
 		b.aim_at(local)
 
 
-## Picks where an incoming shot will land, as a local direction.
-func pick_target() -> Vector3:
-	if not buildings.is_empty() and randf() < Balance.AIM_AT_BUILDING:
-		return buildings.pick_random().dir
-	return random_dir()
+func raise_shield(dir: Vector3) -> bool:
+	if hp <= 0.0 or not can_afford(Balance.SHIELD):
+		return false
+	energy -= Balance.SHIELD_CARD.cost
+	var s := Shield.new()
+	add_child(s)
+	s.setup(dir, palette.air)
+	shields.append(s)
+	return true
 
 
+func is_shielded(dir: Vector3) -> bool:
+	return shields.any(func(s: Shield) -> bool: return s.covers(dir))
+
+
+## The working building that a shot landing at `dir` would knock out, or null.
+func building_at(dir: Vector3) -> Building:
+	var best: Building = null
+	for b in buildings:
+		var close := b.dir.angle_to(dir) < Balance.HIT_SIZE
+		if close and b.is_built() and (best == null or b.dir.dot(dir) > best.dir.dot(dir)):
+			best = b
+	return best
+
+
+## A shot lands. A shield stops it, a working building takes the blow, bare ground costs health.
 func take_hit(dir: Vector3) -> void:
 	if hp <= 0.0:
 		return
-	hp = maxf(0.0, hp - Balance.SHOT_DAMAGE)
-	struck.emit(to_global(dir * terrain.surface_radius(dir)))
+	var at := to_global(dir * terrain.surface_radius(dir))
+	var over := shields.filter(func(s: Shield) -> bool: return s.covers(dir))
+	if not over.is_empty():
+		over[0].absorb()
+		struck.emit(at, Hit.BLOCKED)
+		return
+	var victim := building_at(dir)
+	if victim == null:
+		hp = maxf(0.0, hp - Balance.SHOT_DAMAGE)
+	struck.emit(at, Hit.GROUND if victim == null else Hit.BUILDING)
 	terrain.add_crater(dir)
 	for t in _trees.duplicate():
 		var away: float = t.position.normalized().angle_to(dir)
 		if away < PlanetTerrain.CRATER_SIZE:
 			_trees.erase(t)
 			t.queue_free()
-	for b: Building in buildings.duplicate():
-		if b.dir.angle_to(dir) < PlanetTerrain.CRATER_SIZE:
-			b.damage()
+	for b in buildings:
+		if b.dir.angle_to(dir) < PlanetTerrain.CRATER_SIZE * 1.4:
 			b.position = b.dir * terrain.surface_radius(b.dir)
-			if b.hp <= 0:
-				_remove_building(b)
+	if victim != null:
+		victim.knock_out()
+		building_lost.emit(victim.kind)
 	for p in people:
 		if p.dir.angle_to(dir) < 0.9:
 			p.panic()
 	if hp <= 0.0:
 		died.emit()
-
-
-func _remove_building(b: Building) -> void:
-	_release_builders(b)
-	buildings.erase(b)
-	_slot_used[b.slot] = null
-	building_lost.emit(b.kind)
-	b.queue_free()
 
 
 # --- People ---

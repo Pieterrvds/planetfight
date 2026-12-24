@@ -6,11 +6,13 @@ var kind: Balance.Kind
 var slot: int
 var dir: Vector3
 var progress := 0.0
-var hp := Balance.BUILDING_HP
 var reload := 0.0
+## Hit by a shot: out of action until your people have repaired it.
+var knocked_out := false
 var turret: MeshInstance3D
 var _body := Node3D.new()
 var _recoil := 0.0
+var _smoke: CPUParticles3D
 
 
 func setup(new_kind: Balance.Kind, new_slot: int, new_dir: Vector3, palette: Dictionary) -> void:
@@ -37,7 +39,11 @@ func is_loaded() -> bool:
 
 
 func work(amount: float) -> void:
-	progress = minf(1.0, progress + amount / float(Balance.BUILDINGS[kind].time))
+	var needed: float = Balance.REPAIR_TIME if knocked_out else Balance.BUILDINGS[kind].time
+	progress = minf(1.0, progress + amount / needed)
+	if is_built() and knocked_out:
+		knocked_out = false
+		_smoke.queue_free()
 	_show_progress()
 
 
@@ -55,10 +61,15 @@ func aim_at(local_target: Vector3) -> void:
 		turret.rotation.y = atan2(-t.x, -t.z)
 
 
-func damage() -> void:
-	hp -= 1
-	# Damaged buildings lean over.
-	_body.rotation = Vector3(0.16, 0.0, 0.2)
+func knock_out() -> void:
+	knocked_out = true
+	progress = 0.0
+	reload = Balance.RELOAD_TIME * 0.5
+	_recoil = 0.0
+	_smoke = Effects.smoke()
+	add_child(_smoke)
+	_smoke.emitting = true
+	_show_progress()
 
 
 func tick(delta: float) -> void:
@@ -69,11 +80,15 @@ func tick(delta: float) -> void:
 
 
 func _show_progress() -> void:
+	# Broken buildings lean over and straighten up while they are being repaired.
+	_body.rotation = Vector3(0.3, 0.0, 0.38) * (1.0 - progress) if knocked_out else Vector3.ZERO
 	if is_built():
 		_body.scale = Vector3.ONE
 		var pop := create_tween() if is_inside_tree() else null
 		if pop:
 			_body.scale = Vector3.ONE * 1.3
 			pop.tween_property(_body, "scale", Vector3.ONE, 0.45).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	elif knocked_out:
+		_body.scale = Vector3(1.0, 0.65 + 0.3 * progress, 1.0)
 	else:
 		_body.scale = Vector3(1.0, 0.12 + 0.8 * progress, 1.0)

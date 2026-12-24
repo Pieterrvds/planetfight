@@ -1,41 +1,56 @@
 extends SceneTree
 ## Plays complete matches without graphics and checks rules and balance.
-## Run: godot --headless --path . -s tests/balance_test.gd
+## Run: godot --headless --path . -s tests/balance_test.gd -- quick
+## Styles: quick, casual, idle. Without a style it plays all three.
 
-const MATCHES := 12
 const STEP := 0.1
-const LIMIT := 1500.0
+const LONGEST := Balance.MATCH_TIME + Balance.OVERTIME + 1.0
+
+## "quick" reacts fast and aims well, "casual" thinks and aims slowly, "idle" does nothing.
+const STYLES := {
+	"quick": {"think": Vector2(0.4, 1.5), "fire": Vector2(0.3, 1.2), "react": Vector2(0.6, 1.4),
+		"shield": 0.8, "smart": 0.8, "matches": 40},
+	"casual": {"think": Vector2(2.5, 6.0), "fire": Vector2(1.5, 5.0), "react": Vector2(1.2, 2.6),
+		"shield": 0.35, "smart": 0.4, "matches": 40},
+	"idle": {"matches": 8},
+}
 
 var failures := 0
 
 
 func _initialize() -> void:
-	# "quick" builds when it can, "casual" thinks as long as the bot, "idle" does nothing.
-	await _series("quick", Vector2(1.0, 3.0), Vector2(0.5, 2.0))
-	await _series("casual", Vector2(5.0, 10.0), Vector2(2.0, 7.0))
-	await _series("idle", Vector2(INF, INF), Vector2(INF, INF))
+	var chosen := OS.get_cmdline_user_args()
+	for style: String in STYLES:
+		if chosen.is_empty() or style in chosen:
+			await _series(style)
 	print("FAILED" if failures else "ALL OK")
 	quit(1 if failures else 0)
 
 
-func _series(style: String, build_pause: Vector2, fire_pause: Vector2) -> void:
+func _series(style: String) -> void:
+	var matches: int = STYLES[style].matches
 	var wins := 0
-	var total := 0.0
-	var longest := 0.0
-	for i in MATCHES:
-		var r: Array = await _match(i + 1, style, build_pause, fire_pause)
-		wins += 1 if r[0] else 0
-		total += r[1]
-		longest = maxf(longest, r[1])
-	print("%-7s wins %d/%d, average match %.1f min, longest %.1f min"
-		% [style, wins, MATCHES, total / MATCHES / 60.0, longest / 60.0])
+	var draws := 0
+	var sum := {"time": 0.0, "leads": 0, "overtime": 0, "wrecked": 0, "own": 0.0, "enemy": 0.0}
+	for i in matches:
+		var r: Dictionary = await _match(i + 1, style)
+		wins += 1 if r.result > 0 else 0
+		draws += 1 if r.result == 0 else 0
+		for key: String in sum:
+			sum[key] += r[key]
+	print("%-7s wins %d, draws %d of %d | %.1f min | lead changes %.1f | overtime %d | destroyed early %d | health left %.0f - %.0f"
+		% [style, wins, draws, matches, sum.time / matches / 60.0, float(sum.leads) / matches,
+		sum.overtime, sum.wrecked, sum.own / matches, sum.enemy / matches])
+	var share := float(wins) / matches
 	if style == "quick":
-		_check(wins >= MATCHES * 0.7, "a quick player should usually win")
+		_check(share >= 0.7, "a quick player should usually win")
+	if style == "casual":
+		_check(share >= 0.35 and share <= 0.65, "a casual player should win about half")
 	if style == "idle":
 		_check(wins == 0, "doing nothing should always lose")
 
 
-func _match(number: int, style: String, build_pause: Vector2, fire_pause: Vector2) -> Array:
+func _match(number: int, style: String) -> Dictionary:
 	var script: GDScript = load("res://scripts/main.gd")
 	script.fixed_seed = number
 	script.skip_title = true
@@ -44,28 +59,35 @@ func _match(number: int, style: String, build_pause: Vector2, fire_pause: Vector
 	await process_frame
 	game.set_process(false)
 	_check(game.player.terrain.slots.size() == PlanetTerrain.SLOT_COUNT, "planet %d has too few spots" % number)
-	var stand_in := Bot.new(game.player)
-	var build_wait := build_pause.x
-	var fire_wait := fire_pause.x
+	var stand_in: Bot = null
+	if style != "idle":
+		stand_in = Bot.new(game.player, game.enemy, STYLES[style])
+		# A real player can only aim at the side of the enemy planet that faces the camera.
+		stand_in.view = Vector3.BACK
 	var time := 0.0
-	while game.state == 1 and time < LIMIT:
+	var leader := 0
+	var leads := 0
+	while game.state == 1 and time < LONGEST + 10.0:
 		game.step(STEP)
 		time += STEP
-		build_wait -= STEP
-		fire_wait -= STEP
-		if style != "idle" and build_wait <= 0.0:
-			var free: Array[int] = game.player.free_slots()
-			if not free.is_empty() and game.player.start_building(stand_in._next_kind(), free.pick_random()):
-				build_wait = randf_range(build_pause.x, build_pause.y)
-		if style != "idle" and fire_wait <= 0.0 and not game.player.loaded_cannons().is_empty():
-			game.player_fire()
-			fire_wait = randf_range(fire_pause.x, fire_pause.y)
-		_check(game.player.ore >= 0.0 and game.player.energy >= 0.0, "stock went below zero")
-	_check(game.state == 2, "match %d (%s) never ended" % [number, style])
-	var won: bool = game.enemy.hp <= 0.0
+		if stand_in != null and game.state == 1:
+			var target := stand_in.tick(STEP, game.incoming(game.player))
+			if target != Vector3.ZERO:
+				game.player_fire(target)
+		for p: Planet in [game.player, game.enemy]:
+			_check(p.energy >= 0.0 and p.energy <= Balance.MAX_ENERGY, "energy out of range")
+		var ahead := int(signf(game.player.hp - game.enemy.hp))
+		if ahead != 0 and ahead != leader:
+			leads += 1 if leader != 0 else 0
+			leader = ahead
+	_check(game.state == 2 and time <= LONGEST, "match %d (%s) lasted too long" % [number, style])
+	var own: float = game.player.hp
+	var enemy: float = game.enemy.hp
+	var over: int = 1 if game.overtime else 0
 	game.queue_free()
 	await process_frame
-	return [won, time]
+	return {"result": signi(roundi((own - enemy) * 10.0)), "time": time, "leads": leads, "overtime": over,
+		"wrecked": 1 if minf(own, enemy) <= 0.0 else 0, "own": own, "enemy": enemy}
 
 
 func _check(ok: bool, message: String) -> void:

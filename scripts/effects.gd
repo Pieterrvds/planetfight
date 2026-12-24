@@ -10,6 +10,32 @@ static func trail(color: Color) -> CPUParticles3D:
 	return p
 
 
+## Smoke that keeps rising from a broken building.
+static func smoke() -> CPUParticles3D:
+	var p := _particles(Color("a79db3"), 0.3, 14, 1.5)
+	p.position = Vector3(0, 0.4, 0)
+	p.direction = Vector3.UP
+	p.spread = 16.0
+	p.initial_velocity_min = 0.5
+	p.initial_velocity_max = 0.9
+	return p
+
+
+## Blue sparks when a shield stops a shot.
+static func blocked(parent: Node3D, at: Vector3, up: Vector3) -> void:
+	var p := _particles(Color("8fe6ff"), 0.13, 22, 0.6)
+	p.one_shot = true
+	p.explosiveness = 0.95
+	p.direction = up
+	p.spread = 80.0
+	p.initial_velocity_min = 1.5
+	p.initial_velocity_max = 4.0
+	parent.add_child(p)
+	p.global_position = at
+	p.emitting = true
+	p.finished.connect(p.queue_free)
+
+
 static func explosion(parent: Node3D, at: Vector3, up: Vector3, size: float) -> void:
 	for look: Array in [[Color("ffd34d"), 14, 3.2], [Color("ff7a2f"), 12, 2.2], [Color("6b5d66"), 10, 1.4]]:
 		var p := _particles(look[0], 0.17 * size, look[1], 0.8)
