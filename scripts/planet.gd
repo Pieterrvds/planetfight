@@ -2,7 +2,7 @@ class_name Planet
 extends Node3D
 ## A whole planet: ground, people, buildings, shields and energy. Used by player and bot alike.
 
-enum Hit { GROUND, BUILDING, BLOCKED }
+enum Hit { GROUND, BUILDING, BLOCKED, SUPER }
 
 signal struck(world_position: Vector3, result: Hit)
 signal building_lost(kind: Balance.Kind)
@@ -49,17 +49,19 @@ func setup(new_seed: int) -> void:
 		_add_person(beside(house.dir, random_dir()))
 
 
-func tick(delta: float) -> void:
+## speed = 2 makes everything except shields go twice as fast.
+func tick(delta: float, speed := 1.0) -> void:
 	if hp <= 0.0:
 		return
-	for p in people:
-		p.tick(delta)
-	energy = minf(Balance.MAX_ENERGY, energy + energy_rate() * delta)
 	for s: Shield in shields.duplicate():
 		s.tick(delta)
 		if s.time_left <= 0.0:
 			shields.erase(s)
 			s.queue_free()
+	delta *= speed
+	for p in people:
+		p.tick(delta)
+	energy = minf(Balance.MAX_ENERGY, energy + energy_rate() * delta)
 	for b in buildings:
 		b.tick(delta)
 		if not b.is_built():
@@ -219,16 +221,38 @@ func take_hit(dir: Vector3) -> void:
 	if victim == null:
 		hp = maxf(0.0, hp - Balance.SHOT_DAMAGE)
 	struck.emit(at, Hit.GROUND if victim == null else Hit.BUILDING)
-	terrain.add_crater(dir)
+	_wreck(dir, PlanetTerrain.CRATER_SIZE, [victim] if victim != null else [])
+
+
+## The super shot costs health and knocks out every building around it. A shield takes half of it.
+func take_super_hit(dir: Vector3) -> void:
+	if hp <= 0.0:
+		return
+	var shielded := is_shielded(dir)
+	hp = maxf(0.0, hp - Balance.SUPER_DAMAGE * (0.5 if shielded else 1.0))
+	struck.emit(to_global(dir * terrain.surface_radius(dir)), Hit.SUPER)
+	var victims := []
+	if shielded:
+		for s in shields:
+			if s.covers(dir):
+				s.time_left = 0.0
+	else:
+		victims = buildings.filter(func(b: Building) -> bool:
+			return b.is_built() and b.dir.angle_to(dir) < Balance.SUPER_SIZE)
+	_wreck(dir, PlanetTerrain.CRATER_SIZE * (1.0 if shielded else 1.8), victims)
+
+
+func _wreck(dir: Vector3, size: float, victims: Array) -> void:
+	terrain.add_crater(dir, size)
 	for t in _trees.duplicate():
 		var away: float = t.position.normalized().angle_to(dir)
-		if away < PlanetTerrain.CRATER_SIZE:
+		if away < size:
 			_trees.erase(t)
 			t.queue_free()
 	for b in buildings:
-		if b.dir.angle_to(dir) < PlanetTerrain.CRATER_SIZE * 1.4:
+		if b.dir.angle_to(dir) < size * 1.4:
 			b.position = b.dir * terrain.surface_radius(b.dir)
-	if victim != null:
+	for victim: Building in victims:
 		victim.knock_out()
 		building_lost.emit(victim.kind)
 	for p in people:

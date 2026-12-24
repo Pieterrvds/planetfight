@@ -20,6 +20,17 @@ const PLANET_HP := 100.0
 ## The clock. If both planets are equally healthy at the end, the next hit decides.
 const MATCH_TIME := 180.0
 const OVERTIME := 60.0
+## With this much time left, energy, building, repairs and reloading speed up. Overtime stays fast.
+## Shots keep their normal speed, so there is always time to raise a shield.
+const RUSH_AT := 60.0
+const RUSH_SPEED := 2.0
+
+## The rift opens with this much time left. Its crystal breaks after this many hits from both sides together.
+const RIFT_AT := 90.0
+const CRYSTAL_HP := 8
+## The super shot hits everything around it. A shield stops half the damage and saves the buildings.
+const SUPER_DAMAGE := 16.0
+const SUPER_SIZE := 0.5
 
 const MAX_ENERGY := 10.0
 const START_ENERGY := 6.0
@@ -49,10 +60,11 @@ const SHIELD_TIME := 4.5
 const SHIELD_SHOTS := 2
 
 ## The opponent. think = pause between two buildings, fire = how long it waits with loaded cannons,
-## react = how fast a shield goes up, shield and smart = chance to defend and to aim at a building.
+## react = how fast a shield goes up, shield and smart = chance to defend and to aim at a building,
+## rift = chance to go for the crystal.
 const BOT := {
 	"think": Vector2(2.0, 5.5), "fire": Vector2(1.0, 4.0), "react": Vector2(1.0, 2.6),
-	"shield": 0.35, "smart": 0.45,
+	"shield": 0.3, "smart": 0.45, "rift": 0.5,
 }
 const BOT_INCOME := 1.0
 

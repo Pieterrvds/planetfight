@@ -9,9 +9,9 @@ const LONGEST := Balance.MATCH_TIME + Balance.OVERTIME + 1.0
 ## "quick" reacts fast and aims well, "casual" thinks and aims slowly, "idle" does nothing.
 const STYLES := {
 	"quick": {"think": Vector2(0.4, 1.5), "fire": Vector2(0.3, 1.2), "react": Vector2(0.6, 1.4),
-		"shield": 0.8, "smart": 0.8, "matches": 40},
+		"shield": 0.8, "smart": 0.8, "rift": 0.8, "matches": 40},
 	"casual": {"think": Vector2(2.5, 6.0), "fire": Vector2(1.5, 5.0), "react": Vector2(1.2, 2.6),
-		"shield": 0.35, "smart": 0.4, "matches": 40},
+		"shield": 0.35, "smart": 0.4, "rift": 0.4, "matches": 40},
 	"idle": {"matches": 8},
 }
 
@@ -31,7 +31,7 @@ func _series(style: String) -> void:
 	var matches: int = STYLES[style].matches
 	var wins := 0
 	var draws := 0
-	var sum := {"time": 0.0, "leads": 0, "overtime": 0, "wrecked": 0, "own": 0.0, "enemy": 0.0}
+	var sum := {"time": 0.0, "leads": 0, "overtime": 0, "wrecked": 0, "supers": 0, "enemy_supers": 0, "super_wins": 0, "comebacks": 0, "own": 0.0, "enemy": 0.0}
 	for i in matches:
 		var r: Dictionary = await _match(i + 1, style)
 		wins += 1 if r.result > 0 else 0
@@ -41,6 +41,8 @@ func _series(style: String) -> void:
 	print("%-7s wins %d, draws %d of %d | %.1f min | lead changes %.1f | overtime %d | destroyed early %d | health left %.0f - %.0f"
 		% [style, wins, draws, matches, sum.time / matches / 60.0, float(sum.leads) / matches,
 		sum.overtime, sum.wrecked, sum.own / matches, sum.enemy / matches])
+	print("        super shots: you %d, enemy %d | the one with the super shot won %d | came from behind with it %d"
+		% [sum.supers, sum.enemy_supers, sum.super_wins, sum.comebacks])
 	var share := float(wins) / matches
 	if style == "quick":
 		_check(share >= 0.7, "a quick player should usually win")
@@ -67,10 +69,16 @@ func _match(number: int, style: String) -> Dictionary:
 	var time := 0.0
 	var leader := 0
 	var leads := 0
+	var super_side := 0
+	var super_was_behind := false
 	while game.state == 1 and time < LONGEST + 10.0:
 		game.step(STEP)
 		time += STEP
+		if super_side == 0 and is_instance_valid(game.rift) and game.rift.super_owner != null:
+			super_side = 1 if game.rift.super_owner == game.player else -1
+			super_was_behind = signf(game.player.hp - game.enemy.hp) == -super_side
 		if stand_in != null and game.state == 1:
+			stand_in.rift = game.rift
 			var target := stand_in.tick(STEP, game.incoming(game.player))
 			if target != Vector3.ZERO:
 				game.player_fire(target)
@@ -86,7 +94,10 @@ func _match(number: int, style: String) -> Dictionary:
 	var over: int = 1 if game.overtime else 0
 	game.queue_free()
 	await process_frame
-	return {"result": signi(roundi((own - enemy) * 10.0)), "time": time, "leads": leads, "overtime": over,
+	var super_won := super_side != 0 and signi(roundi((own - enemy) * 10.0)) == super_side
+	return {"supers": 1 if super_side > 0 else 0, "enemy_supers": 1 if super_side < 0 else 0,
+		"super_wins": 1 if super_won else 0, "comebacks": 1 if super_won and super_was_behind else 0,
+		"result": signi(roundi((own - enemy) * 10.0)), "time": time, "leads": leads, "overtime": over,
 		"wrecked": 1 if minf(own, enemy) <= 0.0 else 0, "own": own, "enemy": enemy}
 
 

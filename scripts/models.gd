@@ -70,6 +70,17 @@ static func tree(p: Dictionary) -> ArrayMesh:
 	return k.mesh()
 
 
+## The crystal in the rift.
+static func crystal() -> ArrayMesh:
+	var k := LowPoly.new()
+	k.prism(Vector3(0, -1.0, 0), 0.0, 0.62, 0.8, 6, Color("48d9e8"))
+	k.prism(Vector3(0, -0.2, 0), 0.62, 0.0, 1.25, 6, Color("a8fff4"))
+	for i in 3:
+		var side := Transform3D(Basis(Vector3.UP, TAU * i / 3.0), Vector3.ZERO)
+		k.prism(Vector3(0.78, -0.35 + 0.25 * i, 0), 0.13, 0.0, 0.4, 5, Color("ffb3f4"), side)
+	return k.mesh()
+
+
 ## Only for the picture on the shield card.
 static func shield(p: Dictionary) -> ArrayMesh:
 	var k := LowPoly.new()

@@ -15,6 +15,12 @@ const HOME_VIEW := Vector3(-0.18, 0.62, 0.76)
 const AIM_VIEW := Vector3(0, -0.9, 12.5)
 ## The aim point floats above your finger, so your finger never covers it.
 const AIM_LIFT := 130.0
+## The rift opens beside the enemy planet. Then the aiming camera backs off to show both.
+const RIFT_AT_ENEMY := Vector3(-5.4, -1.2, 0.0)
+const AIM_VIEW_WITH_RIFT := Vector3(-1.35, -1.9, 16.8)
+const CRYSTAL_PICK := 85.0
+## Seen from home the rift is far away, so there it is drawn larger.
+const RIFT_SIZE_HOME := 1.9
 ## Where a threatened spot turns to when you pick the shield card.
 const THREAT_VIEW := Vector3(0, 0.3, 0.95)
 const GOLD := Color("ffcf3f")
@@ -32,8 +38,10 @@ var shots: Array[Shot] = []
 var placing := -1
 var time_left := Balance.MATCH_TIME
 var overtime := false
-## Where you are aiming, in the space of the enemy planet. Zero while pointing next to it.
+## Where you are aiming, in the space of the enemy planet. Zero while pointing next to it,
+## Rift.TARGET while pointing at the crystal.
 var aim := Vector3.ZERO
+var rift: Rift
 
 var _zoom := ZOOM_START
 var _shake := 0.0
@@ -47,6 +55,7 @@ var _volleys := 0
 var _aim_finger := -1
 var _aim_at_screen := Vector2.INF
 var _aim_blend := 0.0
+var _aim_offset := AIM_VIEW
 var _aim_ring: MeshInstance3D
 var _threat_rings: Array[MeshInstance3D] = []
 var _threat_material := LowPoly.glow_material(Color(1.0, 0.2, 0.3, 0.9))
@@ -104,14 +113,20 @@ func _process(delta: float) -> void:
 
 ## One slice of game time. The balance test calls this directly.
 func step(delta: float) -> void:
-	player.tick(delta)
-	enemy.tick(delta)
+	var speed := Balance.RUSH_SPEED if is_rush() else 1.0
+	player.tick(delta, speed)
+	enemy.tick(delta, speed)
 	enemy.rotate_object_local(Vector3.UP, delta * 0.1)
 	player.aim_cannons(enemy.global_position)
 	enemy.aim_cannons(player.global_position)
 	var target := bot.tick(delta, incoming(enemy))
 	if target != Vector3.ZERO and _launch(enemy, player, target) > 0:
-		hud.say("Incoming! Use a shield", BAD)
+		if target == Rift.TARGET:
+			hud.say("The enemy goes for the crystal!", BAD)
+		elif shots.back().is_super:
+			hud.say("Super shot incoming! A shield stops half of it", BAD)
+		else:
+			hud.say("Incoming! Use a shield", BAD)
 	_move_shots(delta)
 	_tick_clock(delta)
 
@@ -119,6 +134,25 @@ func step(delta: float) -> void:
 ## Shots on their way to a planet.
 func incoming(planet: Planet) -> Array[Shot]:
 	return shots.filter(func(s: Shot) -> bool: return s.target == planet)
+
+
+## The last minute and overtime.
+func is_rush() -> bool:
+	return overtime or time_left <= Balance.RUSH_AT
+
+
+func open_rift() -> void:
+	rift = Rift.new()
+	add_child(rift)
+	rift.position = enemy.position + RIFT_AT_ENEMY
+	bot.rift = rift
+	_shake = maxf(_shake, 0.6)
+	hud.banner("THE RIFT", Color("ffa6f5"))
+	hud.say("Break the crystal to win a super shot!", GOLD)
+
+
+func has_super(planet: Planet) -> bool:
+	return is_instance_valid(rift) and rift.super_owner == planet
 
 
 func _tick_clock(delta: float) -> void:
@@ -134,7 +168,13 @@ func _tick_clock(delta: float) -> void:
 		else:
 			overtime = true
 			time_left = Balance.OVERTIME
-			hud.say("Overtime! The next hit on the ground wins", GOLD)
+			hud.banner("OVERTIME", GOLD)
+			hud.say("The next hit on the ground wins", GOLD)
+	elif not overtime and before > Balance.RIFT_AT and time_left <= Balance.RIFT_AT:
+		open_rift()
+	elif not overtime and before > Balance.RUSH_AT and time_left <= Balance.RUSH_AT:
+		hud.banner("LAST MINUTE", GOLD)
+		hud.say("Double speed!", GOLD)
 	elif not overtime and before > 30.0 and time_left <= 30.0:
 		hud.say("30 seconds left!", GOLD)
 
@@ -162,6 +202,8 @@ func _finish(result: int) -> void:
 	for s in shots:
 		s.queue_free()
 	shots.clear()
+	if is_instance_valid(rift):
+		rift.close()
 	if result != 0:
 		var loser := enemy if result > 0 else player
 		Effects.shatter(self, loser)
@@ -208,14 +250,20 @@ func shield_at(dir: Vector3) -> void:
 	_turning_to = null
 
 
-## Fires every loaded cannon at one spot on the enemy planet.
+## Fires every loaded cannon at one spot on the enemy planet or at the crystal. A super shot goes first.
 func player_fire(target: Vector3) -> void:
 	if state == State.PLAYING and _can_fire():
+		if has_super(player):
+			_launch(player, enemy, target)
+			hud.say("Super shot fired!", GOLD)
+			return
 		var count := _launch(player, enemy, target)
 		hud.say("Fired!" if count == 1 else "%d shots fired!" % count, GOLD)
 
 
 func _can_fire() -> bool:
+	if has_super(player):
+		return true
 	if player.count(Balance.Kind.CANNON) == 0:
 		hud.say("You need a working cannon", BAD)
 	elif player.loaded_cannons().is_empty():
@@ -228,19 +276,42 @@ func _can_fire() -> bool:
 
 
 func _launch(from: Planet, to: Planet, target: Vector3) -> int:
+	if has_super(from):
+		_launch_super(from, to, target)
+		return 1
+	var at_rift := target == Rift.TARGET
+	if at_rift and not (is_instance_valid(rift) and rift.is_whole()):
+		return 0
 	var cannons := from.fire()
 	_volleys += 1
 	for i in cannons.size():
 		var c := cannons[i]
 		var shot := Shot.new()
 		add_child(shot)
-		var aim_at := (target + Planet.random_dir() * randf() * Balance.SHOT_SPREAD).normalized()
-		shot.setup(from, c, to, target if i == 0 else aim_at, i * Balance.SHOT_GAP)
-		shot.volley = _volleys
-		shot.landed.connect(_on_shot_landed)
-		shots.append(shot)
+		if at_rift:
+			shot.setup_at_rift(from, c, rift, i * Balance.SHOT_GAP)
+		else:
+			var stray := (target + Planet.random_dir() * randf() * Balance.SHOT_SPREAD).normalized()
+			shot.setup(from, c, to, target if i == 0 else stray, i * Balance.SHOT_GAP)
+		_track(shot)
 		Effects.muzzle(self, c.to_global(Vector3(0, 0.75, 0)), from.global_basis * c.dir)
 	return cannons.size()
+
+
+func _launch_super(from: Planet, to: Planet, target: Vector3) -> void:
+	_volleys += 1
+	var shot := Shot.new()
+	add_child(shot)
+	shot.setup_super(from, rift, to, target)
+	_track(shot)
+	Effects.sparks(self, rift.global_position, Vector3.BACK, from.palette.shot, 2.0)
+	rift.close()
+
+
+func _track(shot: Shot) -> void:
+	shot.volley = _volleys
+	shot.landed.connect(_on_shot_landed)
+	shots.append(shot)
 
 
 func _move_shots(delta: float) -> void:
@@ -250,8 +321,28 @@ func _move_shots(delta: float) -> void:
 
 func _on_shot_landed(shot: Shot) -> void:
 	shots.erase(shot)
-	shot.target.take_hit(shot.target_dir)
 	shot.queue_free()
+	if shot.target == null:
+		_hit_crystal(shot)
+	elif shot.is_super:
+		shot.target.take_super_hit(shot.target_dir)
+	else:
+		shot.target.take_hit(shot.target_dir)
+
+
+func _hit_crystal(shot: Shot) -> void:
+	if not is_instance_valid(rift) or not rift.is_whole():
+		return
+	var at := rift.global_position
+	var broken := rift.take_hit(shot.source)
+	Effects.sparks(self, at, Vector3.BACK, Color("a8fff4"), 2.4 if broken else 1.2)
+	if broken:
+		_shake = maxf(_shake, 0.6)
+		if shot.source == player:
+			hud.banner("SUPER SHOT!", GOLD)
+			hud.say("It is yours. Drag from the button to aim", GOOD)
+		else:
+			hud.say("The enemy broke the crystal. Get a shield ready!", BAD)
 
 
 func _on_struck(at: Vector3, result: Planet.Hit, planet: Planet) -> void:
@@ -260,8 +351,12 @@ func _on_struck(at: Vector3, result: Planet.Hit, planet: Planet) -> void:
 		Effects.blocked(self, at + up * 0.8, up)
 		hud.say("Blocked!" if planet == player else "The enemy blocked it", GOOD if planet == player else BAD)
 		return
-	Effects.explosion(self, at, up, 1.0 if planet == player else 1.8)
-	if planet == player:
+	var size := 1.7 if result == Planet.Hit.SUPER else 1.0
+	Effects.explosion(self, at, up, size * (1.0 if planet == player else 1.8))
+	if result == Planet.Hit.SUPER:
+		hud.banner("DIRECT HIT!" if planet == enemy else "BIG HIT!", GOOD if planet == enemy else BAD)
+		_shake = 1.0
+	elif planet == player:
 		_shake = maxf(_shake, 0.5)
 
 
@@ -306,7 +401,17 @@ func _input(event: InputEvent) -> void:
 func aim_from_screen(at: Vector2) -> void:
 	_aim_at_screen = at
 	# The aim camera needs a moment to get there. Until then you are not pointing at anything.
-	aim = _spot_on(enemy, at - Vector2(0, AIM_LIFT)) if _aim_blend > 0.9 else Vector3.ZERO
+	if _aim_blend <= 0.9:
+		aim = Vector3.ZERO
+	elif _is_on_crystal(at - Vector2(0, AIM_LIFT)):
+		aim = Rift.TARGET
+	else:
+		aim = _spot_on(enemy, at - Vector2(0, AIM_LIFT))
+
+
+func _is_on_crystal(at: Vector2) -> bool:
+	return is_instance_valid(rift) and rift.is_whole() \
+		and camera.unproject_position(rift.global_position).distance_to(at) < CRYSTAL_PICK
 
 
 func _stop_aiming() -> void:
@@ -496,13 +601,16 @@ func _update_markers() -> void:
 	for i in _threat_rings.size():
 		_threat_rings[i].visible = false
 		if i < threats.size():
-			_lay_ring(_threat_rings[i], player, threats[i].target_dir, lerpf(2.6, 0.8, threats[i].progress()))
+			_lay_ring(_threat_rings[i], player, threats[i].target_dir,
+				lerpf(2.6, 0.8, threats[i].progress()) * (2.0 if threats[i].is_super else 1.0))
 	# The planet keeps turning under your finger, so look again every frame.
 	if _aim_finger >= 0 and _aim_at_screen != Vector2.INF:
 		aim_from_screen(_aim_at_screen)
 	_aim_ring.visible = false
-	if aim != Vector3.ZERO:
-		_lay_ring(_aim_ring, enemy, aim, 1.7 * pulse)
+	if is_instance_valid(rift):
+		rift.aimed_at = aim == Rift.TARGET
+	if aim != Vector3.ZERO and aim != Rift.TARGET:
+		_lay_ring(_aim_ring, enemy, aim, (3.6 if has_super(player) else 1.7) * pulse)
 
 
 func _update_camera(delta: float) -> void:
@@ -510,6 +618,10 @@ func _update_camera(delta: float) -> void:
 	_aim_blend = move_toward(_aim_blend, 1.0 if _aim_finger >= 0 else 0.0, delta * 5.0)
 	# Being a little higher than the planet leaves room for the enemy above it.
 	var home := Vector3(0, _zoom * 0.085, _zoom)
-	var at := home.lerp(enemy.position + AIM_VIEW, smoothstep(0.0, 1.0, _aim_blend))
+	var rift_open := is_instance_valid(rift) and rift.is_whole()
+	_aim_offset = _aim_offset.lerp(AIM_VIEW_WITH_RIFT if rift_open else AIM_VIEW, minf(1.0, delta * 6.0))
+	if is_instance_valid(rift):
+		rift.scale = Vector3.ONE * lerpf(RIFT_SIZE_HOME, 1.0, _aim_blend)
+	var at := home.lerp(enemy.position + _aim_offset, smoothstep(0.0, 1.0, _aim_blend))
 	var wobble := Vector3(sin(_clock * 47.0), cos(_clock * 39.0), 0) * _shake * _shake * 0.35
 	camera.position = at + wobble

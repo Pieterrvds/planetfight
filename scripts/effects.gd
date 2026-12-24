@@ -3,8 +3,8 @@ extends RefCounted
 ## Explosions, smoke and flying rocks.
 
 
-static func trail(color: Color) -> CPUParticles3D:
-	var p := _particles(color, 0.11, 26, 0.55)
+static func trail(color: Color, size := 1.0) -> CPUParticles3D:
+	var p := _particles(color, 0.11 * size, 26, 0.55)
 	p.local_coords = false
 	p.initial_velocity_max = 0.2
 	return p
@@ -23,13 +23,17 @@ static func smoke() -> CPUParticles3D:
 
 ## Blue sparks when a shield stops a shot.
 static func blocked(parent: Node3D, at: Vector3, up: Vector3) -> void:
-	var p := _particles(Color("8fe6ff"), 0.13, 22, 0.6)
+	sparks(parent, at, up, Color("8fe6ff"), 1.0)
+
+
+static func sparks(parent: Node3D, at: Vector3, up: Vector3, color: Color, size: float) -> void:
+	var p := _particles(color, 0.13 * size, 22, 0.6)
 	p.one_shot = true
 	p.explosiveness = 0.95
 	p.direction = up
 	p.spread = 80.0
-	p.initial_velocity_min = 1.5
-	p.initial_velocity_max = 4.0
+	p.initial_velocity_min = 1.5 * size
+	p.initial_velocity_max = 4.0 * size
 	parent.add_child(p)
 	p.global_position = at
 	p.emitting = true

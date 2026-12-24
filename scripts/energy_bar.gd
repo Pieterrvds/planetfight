@@ -8,6 +8,9 @@ const EMPTY := Color(0.09, 0.05, 0.2, 0.82)
 const INK := Color("170d33")
 const GAP := 6.0
 
+## Energy fills up at double speed: the blocks glow and the number says so.
+var rush := false
+
 var _amount := 0.0
 var _spend := 0
 var _number := Label.new()
@@ -36,12 +39,13 @@ func show_amount(amount: float, spend: int) -> void:
 
 func _draw() -> void:
 	const LEFT := 94.0
+	var glow := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.012)
 	var blocks := int(Balance.MAX_ENERGY)
 	var wide := (size.x - LEFT + GAP) / blocks - GAP
 	var whole := floori(_amount)
 	for i in blocks:
 		var box := Rect2(LEFT + i * (wide + GAP), 6, wide, size.y - 12)
-		draw_rect(box.grow(4), INK)
+		draw_rect(box.grow(4), INK.lerp(Color("ff7a2f"), 0.4 + 0.6 * glow) if rush else INK)
 		draw_rect(box, EMPTY.lightened(0.12))
 		var filled := clampf(_amount - i, 0.0, 1.0)
 		if filled > 0.0:

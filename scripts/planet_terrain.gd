@@ -16,7 +16,8 @@ var _noise := FastNoiseLite.new()
 var _dirs := PackedVector3Array()
 var _faces := PackedInt32Array()
 var _radii := PackedFloat32Array()
-var _craters: Array[Vector3] = []
+## x, y, z = direction, w = size in radians.
+var _craters: Array[Vector4] = []
 
 var _verts := PackedVector3Array()
 var _normals := PackedVector3Array()
@@ -59,14 +60,15 @@ func is_land(dir: Vector3) -> bool:
 	return _noise.get_noise_3dv(dir) > SEA + 0.03
 
 
-func add_crater(dir: Vector3) -> void:
-	_craters.append(dir)
+func add_crater(dir: Vector3, size := CRATER_SIZE) -> void:
+	var crater := Vector4(dir.x, dir.y, dir.z, size)
+	_craters.append(crater)
 	var touched := PackedByteArray()
 	touched.resize(_dirs.size())
-	var limit := cos(CRATER_SIZE * 1.5)
+	var limit := cos(size * 1.5)
 	for i in _dirs.size():
 		if _dirs[i].dot(dir) > limit:
-			_radii[i] = _dent(_radii[i], _dirs[i], dir)
+			_radii[i] = _dent(_radii[i], _dirs[i], crater)
 			touched[i] = 1
 	for f in range(0, _faces.size(), 3):
 		if touched[_faces[f]] or touched[_faces[f + 1]] or touched[_faces[f + 2]]:
@@ -87,13 +89,18 @@ func _base_radius(dir: Vector3) -> float:
 	return r
 
 
-func _dent(r: float, dir: Vector3, crater: Vector3) -> float:
-	var d := acos(clampf(dir.dot(crater), -1.0, 1.0)) / CRATER_SIZE
+func _dent(r: float, dir: Vector3, crater: Vector4) -> float:
+	var d := _distance(dir, crater)
 	if d < 1.0:
 		return maxf(r - CRATER_DEPTH * (1.0 - d * d), Balance.PLANET_RADIUS * 0.8)
 	if d < 1.4:
 		return r + 0.06 * sin((d - 1.0) / 0.4 * PI)
 	return r
+
+
+## 0 in the middle of a crater, 1 at its rim.
+func _distance(dir: Vector3, crater: Vector4) -> float:
+	return acos(clampf(dir.x * crater.x + dir.y * crater.y + dir.z * crater.z, -1.0, 1.0)) / crater.w
 
 
 func _pick_slots() -> void:
@@ -185,7 +192,7 @@ func _face_color(dir: Vector3) -> Color:
 	# A little variation per face gives the hand-made look.
 	color = color.lightened(0.07 * absf(sin(dir.x * 91.0 + dir.y * 57.0 + dir.z * 73.0)))
 	for c in _craters:
-		var d := acos(clampf(dir.dot(c), -1.0, 1.0)) / CRATER_SIZE
+		var d := _distance(dir, c)
 		if d < 1.15:
 			color = color.lerp(palette.scorch, 0.85 if d < 0.85 else 0.45)
 	return color

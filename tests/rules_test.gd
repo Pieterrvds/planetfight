@@ -15,7 +15,13 @@ func _initialize() -> void:
 	await _fresh()
 	_clock_rules()
 	await _fresh()
+	_rush_rules()
+	await _fresh()
+	_rift_rules()
+	await _fresh()
 	await _touch_rules()
+	await _fresh()
+	await _rift_touch_rules()
 	print("FAILED" if failures else "ALL OK")
 	quit(1 if failures else 0)
 
@@ -92,6 +98,74 @@ func _clock_rules() -> void:
 	game.enemy.take_hit(-game.enemy.buildings[0].dir)
 	game.step(0.1)
 	_check(game.state == 2 and game.enemy.visible == false, "the first hit in overtime decides")
+
+
+func _rush_rules() -> void:
+	var p: Planet = game.player
+	p.energy = 0.0
+	game.step(1.0)
+	var normal := p.energy
+	game.time_left = 50.0
+	p.energy = 0.0
+	game.step(1.0)
+	_check(is_equal_approx(p.energy, normal * 2.0), "energy fills up twice as fast in the last minute")
+	var cannon := p._add_building(Balance.Kind.CANNON, p.free_slots()[0])
+	cannon.work(1000.0)
+	p.energy = 5.0
+	p.fire()
+	game.step(1.0)
+	_check(is_equal_approx(cannon.reload, Balance.RELOAD_TIME - 2.0), "cannons reload twice as fast")
+	p.energy = 5.0
+	p.raise_shield(Vector3.UP)
+	game.step(1.0)
+	_check(is_equal_approx(p.shields[0].time_left, Balance.SHIELD_TIME - 1.0), "a shield lasts just as long")
+
+
+func _rift_rules() -> void:
+	game.time_left = Balance.RIFT_AT + 0.05
+	_check(game.rift == null, "no rift in the first half")
+	game.step(0.1)
+	var rift: Rift = game.rift
+	_check(rift != null and rift.is_whole(), "the rift opens halfway")
+	for i in Balance.CRYSTAL_HP - 1:
+		rift.take_hit(game.enemy)
+	_check(rift.super_owner == null, "the crystal holds until its last hit")
+	rift.take_hit(game.player)
+	_check(rift.super_owner == game.player, "whoever lands the last hit gets the super shot")
+	var target: Building = game.enemy.buildings[0]
+	game.player_fire(target.dir)
+	_check(game.shots.size() == 1 and game.shots[0].is_super, "the super shot needs no cannon")
+	_check(not game.has_super(game.player), "there is only one super shot")
+	for i in 40:
+		game.step(0.1)
+	_check(game.enemy.hp == Balance.PLANET_HP - Balance.SUPER_DAMAGE, "a super shot costs a lot of health")
+	_check(target.knocked_out, "a super shot knocks out buildings too")
+	game.player.energy = 5.0
+	game.player.raise_shield(Vector3.UP)
+	var hp: float = game.player.hp
+	game.player.take_super_hit(Vector3.UP)
+	_check(game.player.hp == hp - Balance.SUPER_DAMAGE * 0.5, "a shield stops half of a super shot")
+	_check(not game.player.is_shielded(Vector3.UP), "a super shot uses up the shield")
+
+
+func _rift_touch_rules() -> void:
+	game.set_process(true)
+	game.player._add_building(Balance.Kind.CANNON, game.player.free_slots()[0]).work(1000.0)
+	game.open_rift()
+	await create_timer(0.8).timeout
+	var button: Vector2 = game.hud._fire.get_global_rect().get_center()
+	await _touch(button, true)
+	await _drag(Vector2(300, 800))
+	await create_timer(1.0).timeout
+	var at: Vector2 = game.camera.unproject_position(game.rift.global_position)
+	_check(Rect2(75, 150, 570, 750).has_point(at), "the crystal is in view while aiming")
+	await _drag(at + Vector2(0, 130))
+	_check(game.aim == Rift.TARGET, "dragging over the crystal aims at it")
+	await _touch(at + Vector2(0, 130), false)
+	_check(game.shots.size() == 1 and game.shots[0].target == null, "letting go fires at the crystal")
+	await create_timer(3.6).timeout
+	_check(game.rift.crystal_hp == Balance.CRYSTAL_HP - 1, "the shot hits the crystal")
+	_check(game.enemy.hp == Balance.PLANET_HP, "the enemy planet is not hurt by it")
 
 
 func _touch_rules() -> void:

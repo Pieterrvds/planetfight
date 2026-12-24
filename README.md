@@ -13,6 +13,8 @@ It is the fast little brother of [Planet War](https://github.com/Pieterrvds/plan
 - **Drag from FIRE** to a spot on the enemy planet and let go. Every loaded cannon shoots there.
 - A shot on a building knocks it out until it is repaired. A shot on the ground costs the planet health.
 - Red rings show where enemy shots will land. Tap **Shield**, then tap that spot.
+- **The Rift** opens halfway. Aim at its crystal: whoever lands the last hit gets one **super shot**.
+- In the **last minute** energy, building, repairs and reloading go twice as fast. Shots do not, so you can still block them.
 - **Swipe** to turn your planet, **pinch** to zoom (mouse: drag and scroll wheel).
 - After three minutes the healthiest planet wins. If it is a tie, the next hit on the ground decides.
 
@@ -35,6 +37,7 @@ It is the fast little brother of [Planet War](https://github.com/Pieterrvds/plan
 |---|---|
 | `scripts/balance.gd` | All costs, speeds, damage, the clock and bot difficulty. Start here to tune the game |
 | `scripts/planet.gd`, `building.gd`, `shield.gd` | The rules of a planet |
+| `scripts/rift.gd` | The rift, its crystal and the super shot |
 | `scripts/bot.gd` | The computer opponent |
 | `scripts/main.gd` | The clock, touch controls, aiming and the camera |
 | `scripts/hud.gd`, `energy_bar.gd` | Buttons, energy and menus |

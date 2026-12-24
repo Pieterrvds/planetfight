@@ -10,6 +10,8 @@ const MOST_ON_SHOTS := 0.8
 
 var planet: Planet
 var foe: Planet
+## Set once the rift has opened.
+var rift: Rift
 var skill: Dictionary
 var mix := MIX
 ## Only aims at what is visible from this side. Zero means it can aim anywhere.
@@ -20,6 +22,7 @@ var _fire_wait := 0.0
 var _seen := {}
 var _shield_wait := -1.0
 var _threat: Shot
+var _super_wait := -1.0
 
 
 func _init(own_planet: Planet, other_planet: Planet, how_good := Balance.BOT) -> void:
@@ -28,7 +31,8 @@ func _init(own_planet: Planet, other_planet: Planet, how_good := Balance.BOT) ->
 	skill = how_good
 
 
-## Builds and defends. Returns where to fire, in the space of the other planet, or zero to hold fire.
+## Builds and defends. Returns where to fire, in the space of the other planet, Rift.TARGET for the crystal,
+## or zero to hold fire.
 func tick(delta: float, incoming: Array[Shot]) -> Vector3:
 	_defend(delta, incoming)
 	_build_wait -= delta
@@ -37,12 +41,22 @@ func tick(delta: float, incoming: Array[Shot]) -> Vector3:
 		var kind := _next_kind()
 		if kind >= 0 and not free.is_empty() and planet.start_building(kind, free.pick_random()):
 			_build_wait = _pause("think")
+	var rift_open := is_instance_valid(rift)
+	if rift_open and rift.super_owner == planet:
+		if _super_wait < 0.0:
+			_super_wait = _pause("react")
+		_super_wait -= delta
+		return _choose_target() if _super_wait < 0.0 else Vector3.ZERO
 	var loaded := planet.loaded_cannons().size()
 	if loaded == 0 or planet.energy < loaded * Balance.SHOT_ENERGY:
 		_fire_wait = _pause("fire")
 		return Vector3.ZERO
 	_fire_wait -= delta
-	return _choose_target() if _fire_wait <= 0.0 else Vector3.ZERO
+	if _fire_wait > 0.0:
+		return Vector3.ZERO
+	if rift_open and rift.is_whole() and randf() < skill.rift:
+		return Rift.TARGET
+	return _choose_target()
 
 
 func _defend(delta: float, incoming: Array[Shot]) -> void:

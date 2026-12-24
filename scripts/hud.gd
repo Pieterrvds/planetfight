@@ -24,6 +24,10 @@ var _energy: EnergyBar
 var _cards := {}
 var _fire: Button
 var _fire_count: Label
+var _fire_word: Label
+var _fire_super := false
+var _banner: Label
+var _banner_move: Tween
 var _message: Label
 var _message_time := 0.0
 var _explained := -1
@@ -66,8 +70,9 @@ func refresh(game: Node3D) -> void:
 	_healths.enemy.text = "%d" % ceili(enemy.hp)
 	var seconds := ceili(game.time_left)
 	_clock.text = "%d:%02d" % [seconds / 60, seconds % 60]
-	var hurry: bool = game.overtime or seconds <= 30
-	_clock.add_theme_color_override("font_color", GOLD if hurry else CREAM)
+	var hurry: bool = game.is_rush()
+	_energy.rush = hurry
+	_clock.add_theme_color_override("font_color", (RED if seconds <= 10 else GOLD) if hurry else CREAM)
 	_energy.show_amount(player.energy, Balance.card(placing).cost if placing >= 0 else 0)
 	for kind: int in _cards:
 		var card: Dictionary = _cards[kind]
@@ -81,10 +86,20 @@ func refresh(game: Node3D) -> void:
 		card.button.add_theme_stylebox_override("hover", look)
 	var total := player.count(Balance.Kind.CANNON)
 	var loaded := player.loaded_cannons().size()
-	var ready := loaded > 0 and player.energy >= Balance.SHOT_ENERGY
+	var has_super: bool = game.has_super(player)
+	if has_super != _fire_super:
+		_fire_super = has_super
+		_style_button(_fire, Color("f2a81d") if has_super else RED, 95)
+		_fire_word.text = "SUPER" if has_super else "FIRE"
+		_fire_word.add_theme_font_size_override("font_size", 46 if has_super else 52)
+	var ready := has_super or (loaded > 0 and player.energy >= Balance.SHOT_ENERGY)
 	_fire.modulate = Color.WHITE if ready else Color(0.55, 0.52, 0.65)
 	_fire_count.text = "drag to aim" if ready else ("%d of %d ready" % [loaded, total] if total > 0 else "no cannon")
-	if game.aim != Vector3.ZERO:
+	if game.aim == Rift.TARGET:
+		say("Let go to shoot the crystal", GOLD)
+	elif game.aim != Vector3.ZERO and has_super:
+		say("Let go to fire the super shot", GOLD)
+	elif game.aim != Vector3.ZERO:
 		var victim := enemy.building_at(game.aim)
 		if enemy.is_shielded(game.aim):
 			say("Shielded! Pick another spot", RED)
@@ -113,6 +128,21 @@ func say(text: String, color := CREAM) -> void:
 	_message.text = text
 	_message.add_theme_color_override("font_color", color)
 	_message_time = 2.6
+
+
+## Big words across the screen for the moments that matter.
+func banner(text: String, color: Color) -> void:
+	_banner.text = text
+	_banner.add_theme_color_override("font_color", color)
+	_banner.pivot_offset = _banner.size * 0.5
+	_banner.scale = Vector2.ONE * 0.4
+	_banner.modulate.a = 1.0
+	if _banner_move:
+		_banner_move.kill()
+	_banner_move = create_tween()
+	_banner_move.tween_property(_banner, "scale", Vector2.ONE, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_banner_move.tween_interval(1.1)
+	_banner_move.tween_property(_banner, "modulate:a", 0.0, 0.35)
 
 
 func show_title() -> void:
@@ -162,6 +192,15 @@ func _build_top() -> void:
 	_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
+	_banner = _label(_game, "", 92, GOLD)
+	_banner.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_banner.offset_bottom = -260
+	_banner.add_theme_constant_override("outline_size", 26)
+	_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_banner.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_banner.modulate.a = 0.0
+
+
 func _build_bottom() -> void:
 	var line := _row(_game, 10)
 	line.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
@@ -193,7 +232,8 @@ func _build_bottom() -> void:
 	words.add_theme_constant_override("separation", -2)
 	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_fire.add_child(words)
-	_label(words, "FIRE", 52, CREAM).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_fire_word = _label(words, "FIRE", 52, CREAM)
+	_fire_word.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_fire_count = _label(words, "", 22, CREAM)
 	_fire_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
